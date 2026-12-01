@@ -300,7 +300,14 @@ private fun logTone(kind: RunLogKind): LogTone {
 
 @Composable
 private fun RunRow(record: RunRecordEntity, formatter: SimpleDateFormat) {
-    val status = remember(record) { RunLogStatusRules.classify(record) }
+    val rawStatus = remember(record) { RunLogStatusRules.classify(record) }
+    // 没有新内容的一轮（没转存、没改名、没建目录，也没有失败/提示类问题）：
+    // 只留「时间 + 手动/自动 + 没有新内容」，耗时、跳过数、盘里还差几集这些明细统统不显示。
+    // 翻日志要的是一眼扫过，明细只在真发生转存 / 改名 / 失败的那几条里才有价值。
+    val quiet = rawStatus.kind == RunLogKind.IDLE || rawStatus.kind == RunLogKind.NOTE
+    val status = remember(record, quiet) {
+        if (quiet) RunLogStatus(RunLogKind.IDLE, "无更新") else rawStatus
+    }
     val tone = logTone(status.kind)
 
     Card(
@@ -318,17 +325,20 @@ private fun RunRow(record: RunRecordEntity, formatter: SimpleDateFormat) {
             )
             Column(Modifier.padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    // 结论胶囊：直接写「新增 3 集 / 无变化 / 登录失效」，不再是笼统的「成功/失败」
-                    Surface(color = tone.badgeBg, shape = RoundedCornerShape(6.dp)) {
-                        Text(
-                            text = status.label,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = tone.accent,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                        )
+                    // 结论胶囊：直接写「新增 3 集 / 无变化 / 登录失效」，不再是笼统的「成功/失败」；
+                    // 空跑的那几条不挂胶囊，只有时间 + 手动/自动，一眼扫过就好
+                    if (!quiet) {
+                        Surface(color = tone.badgeBg, shape = RoundedCornerShape(6.dp)) {
+                            Text(
+                                text = status.label,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = tone.accent,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
                     }
-                    Spacer(Modifier.width(8.dp))
                     Text(
                         text = formatter.format(Date(record.startedAt)),
                         style = MaterialTheme.typography.labelSmall,
@@ -355,28 +365,31 @@ private fun RunRow(record: RunRecordEntity, formatter: SimpleDateFormat) {
                     fontWeight = FontWeight.Medium,
                     color = tone.accent,
                 )
-                Text(
-                    text = metaText(record),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                if (record.message.isNotBlank()) {
-                    Spacer(Modifier.height(6.dp))
-                    Box(
-                        Modifier
-                            .fillMaxWidth()
-                            .background(tone.noteBg, RoundedCornerShape(8.dp))
-                            .padding(8.dp)
-                    ) {
-                        Text(
-                            text = record.message,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (status.kind == RunLogKind.IDLE) {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            } else {
-                                tone.accent
-                            },
-                        )
+                // 明细（耗时/跳过/盘里集数/跳过的原因）只在有事发生的那些日志里展开
+                if (!quiet) {
+                    Text(
+                        text = metaText(record),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (record.message.isNotBlank()) {
+                        Spacer(Modifier.height(6.dp))
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .background(tone.noteBg, RoundedCornerShape(8.dp))
+                                .padding(8.dp)
+                        ) {
+                            Text(
+                                text = record.message,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (status.kind == RunLogKind.IDLE) {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                } else {
+                                    tone.accent
+                                },
+                            )
+                        }
                     }
                 }
             }
@@ -399,7 +412,7 @@ private fun mainText(record: RunRecordEntity): String = when {
     record.restoredFiles > 0 -> "转存 ${record.restoredFiles} 集"
     record.renamedItems > 0 -> "改名 ${record.renamedItems} 项"
     record.restoredDirs > 0 -> "新建 ${record.restoredDirs} 个目录"
-    else -> "没有新内容"
+    else -> "没有更新内容"
 }
 
 /** 次行：耗时与跳过这类次要信息，缩到最小号 */
