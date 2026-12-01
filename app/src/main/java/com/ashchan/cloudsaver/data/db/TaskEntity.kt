@@ -104,6 +104,21 @@ data class TaskEntity(
      * true 且绑定了 TMDB 时，目录名是「剧名 tmdb-12345」，否则就是纯剧名。
      */
     val folderWithTmdbId: Boolean = false,
+    /**
+     * 排除关键词（逗号分隔，命中的文件名不转存）。
+     *
+     * 空串 = 不排除任何词；默认 `预告,花絮,sample,trailer`。
+     * 与「内置」的剧场版剪枝不同，这张表完全由用户在新建页点亮，存在任务里而不是全局常量——
+     * 同一部剧在不同盘里「彩蛋/sample」的命名习惯经常不同，全局开关做不到。
+     */
+    val excludeWords: String = DEFAULT_EXCLUDE_WORDS,
+    /**
+     * 小于该字节数的文件跳过（0 = 关闭）。
+     *
+     * 只做本地比较（[com.ashchan.cloudsaver.core.model.DriveFile.size] 在探测目录时已解析），
+     * 没有任何额外网络请求；用来补「名字正常但只有 20MB 的预告/坏片」这个洞。
+     */
+    val minBytes: Long = 0,
     val enabled: Boolean = true,
     /** 置顶：卡片列表里排在未置顶之前（仅影响显示顺序，不影响执行顺序/调度） */
     val pinned: Boolean = false,
@@ -130,6 +145,22 @@ data class TaskEntity(
 
         /** 集数口径（已废弃，仅作历史列默认值保留） */
         const val EPISODE_MODE_TMDB: Int = 0
+
+        /**
+         * 默认排除词：与老版本硬编码的 6 个词相比去掉了「彩蛋 / 幕后」。
+         *
+         * 原因：彩蛋常是正片内容（尤其是国漫番外），一律排除会误杀；这两个词改为默认灰、
+         * 用户点亮才排除。老任务迁移时也落成这组默认值。
+         */
+        const val DEFAULT_EXCLUDE_WORDS: String = "预告,花絮,sample,trailer"
+
+        /** 逗号串 → 词表（中英文逗号都认，去空去重，保持录入顺序） */
+        fun parseWords(raw: String): List<String> =
+            raw.split(',', '，').map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+
+        /** 词表 → 逗号串（落库用） */
+        fun formatWords(words: List<String>): String =
+            words.map { it.trim() }.filter { it.isNotEmpty() }.distinct().joinToString(",")
     }
 }
 

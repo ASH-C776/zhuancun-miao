@@ -176,6 +176,12 @@ class TasksViewModel(
         val saveStartEpisode: Int = 1,
         val folderWithTmdbId: Boolean,
         val driveOverride: DriveType?,
+        /** 来源季目录（空 = 跟随整个分享） */
+        val seasonFid: String = "",
+        val seasonName: String = "",
+        /** 任务级排除词（逗号串）与小文件阈值（字节，0 = 关） */
+        val excludeWords: String = TaskEntity.DEFAULT_EXCLUDE_WORDS,
+        val minBytes: Long = 0,
     )
 
     /** 试跑结果一行字：`text` 给主句，`ok` 决定配色（绿 / 红） */
@@ -203,6 +209,10 @@ class TasksViewModel(
         val weekdays: String = "",
         val weekdaysManual: Boolean = false,
         val updateModeAuto: Boolean = true,
+        val seasonFid: String = "",
+        val seasonName: String = "",
+        val excludeWords: String = TaskEntity.DEFAULT_EXCLUDE_WORDS,
+        val minBytes: Long = 0,
     )
 
     /** 表单快照只在内存里留着，退出 App 不持久化（用户口径：不保存就不算数） */
@@ -260,6 +270,12 @@ class TasksViewModel(
         driveOverride: DriveType? = null,
         /** true = 更新日交给 TMDB 自动推断（用户没手动点过星期） */
         updateModeAuto: Boolean = false,
+        /** 来源季目录：空 = 跟随整个分享 */
+        seasonFid: String = "",
+        seasonName: String = "",
+        /** 排除词（逗号串）与小于阈值跳过（字节，0 = 关） */
+        excludeWords: String = TaskEntity.DEFAULT_EXCLUDE_WORDS,
+        minBytes: Long = 0,
     ) {
         val title = name.trim()
         if (title.isBlank()) {
@@ -292,6 +308,10 @@ class TasksViewModel(
                 } else {
                     TaskEntity.UPDATE_MODE_MANUAL
                 },
+                seasonFid = seasonFid,
+                seasonName = seasonName,
+                excludeWords = excludeWords,
+                minBytes = minBytes,
             )
             val id = repo.create(task)
             if (id <= 0) {
@@ -403,6 +423,11 @@ class TasksViewModel(
         driveOverride: DriveType?,
         /** true = 更新日交给 TMDB 自动推断（用户没手动点过星期） */
         updateModeAuto: Boolean = false,
+        /** 来源季目录：空 = 跟随整个分享 */
+        seasonFid: String = "",
+        seasonName: String = "",
+        excludeWords: String = TaskEntity.DEFAULT_EXCLUDE_WORDS,
+        minBytes: Long = 0,
     ) {
         val base = editing.value ?: return
         val title = name.trim()
@@ -444,6 +469,10 @@ class TasksViewModel(
                 } else {
                     TaskEntity.UPDATE_MODE_MANUAL
                 },
+                seasonFid = seasonFid,
+                seasonName = seasonName,
+                excludeWords = excludeWords,
+                minBytes = minBytes,
             )
             repo.update(updated)
             // 源列表整体重写：删掉的行就真的没了，顺序即行序
@@ -476,6 +505,10 @@ class TasksViewModel(
         saveStartEpisode: Int = 1,
         folderWithTmdbId: Boolean,
         driveOverride: DriveType?,
+        seasonFid: String = "",
+        seasonName: String = "",
+        excludeWords: String = TaskEntity.DEFAULT_EXCLUDE_WORDS,
+        minBytes: Long = 0,
     ) {
         runDraftInternal(
             DraftRequest(
@@ -486,6 +519,8 @@ class TasksViewModel(
                 seasonStartEp = seasonStartEp, seasonEpCount = seasonEpCount,
                 saveStartSeason = saveStartSeason, saveStartEpisode = saveStartEpisode,
                 folderWithTmdbId = folderWithTmdbId, driveOverride = driveOverride,
+                seasonFid = seasonFid, seasonName = seasonName,
+                excludeWords = excludeWords, minBytes = minBytes,
             ),
             confirmedSeasons = false,
         )
@@ -534,6 +569,10 @@ class TasksViewModel(
                 saveStartSeason = req.saveStartSeason.coerceAtLeast(1),
                 saveStartEpisode = req.saveStartEpisode.coerceAtLeast(1),
                 folderWithTmdbId = req.folderWithTmdbId,
+                seasonFid = req.seasonFid,
+                seasonName = req.seasonName,
+                excludeWords = req.excludeWords,
+                minBytes = req.minBytes,
             )
             // 多季任务先只读预检一遍：文件名季号与目录季号冲突时，先让人确认，别转到一半才发现放错季。
             // 预检失败（网络/接口异常）不影响正常跑，直接按文件名继续。

@@ -60,6 +60,8 @@ object EpisodeStats {
         mode: Mode,
         fixedSeason: Int = 1,
         targetSeason: Int = 1,
+        /** 排除词：与任务同一张词表，保证「盘里集数」和「转存」用同一把尺子 */
+        excludeWords: List<String> = VideoTypes.DEFAULT_EXCLUDE_WORDS,
     ): Result {
         // 先把所有视频按季归桶（诊断与展示用），再按口径挑出要统计的那一桶
         val bySeason = mutableMapOf<Int?, MutableSet<Int>>()
@@ -76,7 +78,7 @@ object EpisodeStats {
         var fixedFiles = 0
 
         entries.forEach { entry ->
-            if (!VideoTypes.isVideo(entry.name) || VideoTypes.isNoise(entry.name)) return@forEach
+            if (!VideoTypes.isVideo(entry.name) || VideoTypes.isNoise(entry.name, excludeWords)) return@forEach
             scanned++
             val key = EpisodeKey.analyze(entry.name, entry.dirs)
             if (key.movie) {

@@ -341,7 +341,7 @@ class TreeSyncEngine(
             if (seasonNo >= 0 && seasons.isNotEmpty() && seasonNo !in seasons) {
                 val found = seasons.sorted().joinToString("、") { seasonLabel(it) }
                 return "只取${seasonLabel(seasonNo)}，但分享里只有 $found；" +
-                    "把任务里的「季度」改成 ${if (seasons.size == 1) seasons.first() else "对应季号（不选 = 平铺）"} 再跑"
+                    "把任务里的季度改成 ${if (seasons.size == 1) seasons.first() else "对应季号（平铺 = 选「平铺」）"} 再跑"
             }
             val top = tree.children.take(6).joinToString("、") { child ->
                 if (child.isDir) "${child.name}/" else child.name

@@ -4,6 +4,7 @@ import com.ashchan.cloudsaver.core.adapter.CloudDriveAdapter
 import com.ashchan.cloudsaver.core.model.DriveType
 import com.ashchan.cloudsaver.core.model.ShareInfo
 import com.ashchan.cloudsaver.core.model.ShareNode
+import com.ashchan.cloudsaver.core.model.VideoTypes
 import com.ashchan.cloudsaver.core.tmdb.TmdbClient
 import com.ashchan.cloudsaver.core.tmdb.totalOfProperSeasons
 import com.ashchan.cloudsaver.data.TaskRepository
@@ -291,6 +292,9 @@ class TaskRunner(
         // 「命中才转存」只在选了命名规则时生效：没选规则本来就不改名，沿用老行为全部转存
         val filterEnabled = task.ruleKey.trim().isNotEmpty()
         val multiSource = links.size > 1
+        // 排除词与「盘里集数」统计共用一张表：两项口径必须一致，否则会出现
+        // 「转存跳过了预告、但集数统计把它算成第 3 集」这种对不上的情况
+        val excludeWords = TaskEntity.parseWords(task.excludeWords)
 
         // 统计口径：指定季按该季、多季按 TMDB 对应那一季、平铺按第一季（与 S01 命名一致）
         val statMode = when {
@@ -384,8 +388,16 @@ class TaskRunner(
             val label = p.label
             onPhase(withSource(label, links.size, "比对文件"))
 
-            // 命中裁剪：剧场版、解析不出集号、有歧义的一律不转；同集多版本只留一个
-            val plan = TransferClassifier.plan(p.tree, filterEnabled)
+            // 命中裁剪：剧场版、解析不出集号、有歧义的一律不转；同集多版本只留一个；
+            // 任务级的「排除词 / 小文件阈值」也在这里生效（纯本地比较，不增加网络请求）
+            val plan = TransferClassifier.plan(
+                p.tree,
+                TransferClassifier.Options(
+                    filterEnabled = filterEnabled,
+                    excludeWords = excludeWords,
+                    minBytes = task.minBytes,
+                ),
+            )
             // 第二道：规则没匹配上（占位符解析不了）的文件也不转 —— 转存数必须等于改名数
             val renameOutcome = if (filterEnabled) buildRenameOutcome(task, plan.tree) else null
             val workTree = if (filterEnabled && renameOutcome != null) {
@@ -404,7 +416,9 @@ class TaskRunner(
                 "TransferPlan",
                 "$label 树内视频=${p.tree.flattenFiles().count { it.isVideo }} " +
                     "命中=${plan.kept.size} 未命中=${plan.unmatched.size} 剧场版=${plan.movies.size} " +
-                    "多版本=${plan.duplicates.size} 规则未匹配=$droppedByRule 实际转存=${workTree.flattenFiles().count { it.isVideo }} " +
+                    "多版本=${plan.duplicates.size} 关键词排除=${plan.noiseNames.size} " +
+                    "小文件跳过=${plan.smallNames.size}(阈值=${plan.minBytes}B) " +
+                    "规则未匹配=$droppedByRule 实际转存=${workTree.flattenFiles().count { it.isVideo }} " +
                     "未命中样例=${plan.unmatched.take(5).map { it.name }}",
             )
 
@@ -480,7 +494,7 @@ class TaskRunner(
             notes += if (links.size > 1) "$label $summary" else summary
 
             if (multiSource) {
-                val current = countLocal(adapter, destFid, statMode, fixedSeason, targetSeason)
+                val current = countLocal(adapter, destFid, statMode, fixedSeason, targetSeason, excludeWords)
                 lastCount = current
                 if (tmdb.bound &&
                     SnapshotCalc.missing(haveEpisodes(current), tmdb.latestEpisode, tmdb.totalEpisodes) == 0
@@ -511,7 +525,7 @@ class TaskRunner(
         }
 
         onPhase("统计中")
-        val counted = lastCount ?: countLocal(adapter, destFid, statMode, fixedSeason, targetSeason)
+        val counted = lastCount ?: countLocal(adapter, destFid, statMode, fixedSeason, targetSeason, excludeWords)
 
         // 完整度缺口（总数 - 已收）只进运行日志：卡片与进度条走「追剧」口径，
         // 这里补一句「盘里 114 集 / 共 211 集，缺 97 集」，两者互不顶替。
@@ -590,6 +604,7 @@ class TaskRunner(
         mode: EpisodeStats.Mode,
         fixedSeason: Int = 1,
         targetSeason: Int = 1,
+        excludeWords: List<String> = VideoTypes.DEFAULT_EXCLUDE_WORDS,
     ): EpisodeStats.Result {
         val entries = mutableListOf<EpisodeStats.Entry>()
 
@@ -605,7 +620,7 @@ class TaskRunner(
         val byDir = entries.groupBy { it.dirs.joinToString("/").ifEmpty { "<根>" } }
             .mapValues { (_, list) -> list.size }
         android.util.Log.i("EpisodeStats", "dest=$destFid 目录分布=$byDir")
-        val counted = EpisodeStats.count(entries, mode, fixedSeason, targetSeason)
+        val counted = EpisodeStats.count(entries, mode, fixedSeason, targetSeason, excludeWords)
         // 诊断打点：卡片数字对不上时，直接看 logcat 就知道是漏扫、重复、还是解析失败
         android.util.Log.i(
             "EpisodeStats",

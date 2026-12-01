@@ -63,8 +63,16 @@ object VideoTypes {
     /** 光鸭等网盘会把整季打成压缩包，转存/改名时也算「像视频的文件」 */
     private val ARCHIVE = setOf("zip", "cas")
 
-    /** 明显不是正片的（样本/预告/花絮），用于后续过滤，暂不参与剧集目录判定 */
-    private val NOISE_MARKERS = listOf("sample", "trailer", "预告", "花絮", "彩蛋", "幕后")
+    /**
+     * 新建页平铺给用户点亮的全部排除词。
+     *
+     * 点亮 = 排除，灰 = 保留。默认只点亮其中 [DEFAULT_EXCLUDE_WORDS] 那四个；
+     * 「彩蛋 / 幕后」默认灰——彩蛋常是正片内容，一律排除会误杀。
+     */
+    val KNOWN_EXCLUDE_WORDS = listOf("预告", "花絮", "彩蛋", "幕后", "sample", "trailer")
+
+    /** 默认点亮的排除词（与 [com.ashchan.cloudsaver.data.db.TaskEntity.DEFAULT_EXCLUDE_WORDS] 同源） */
+    val DEFAULT_EXCLUDE_WORDS = listOf("预告", "花絮", "sample", "trailer")
 
     fun isVideo(fileName: String): Boolean {
         val ext = fileName.substringAfterLast('.', "").lowercase()
@@ -77,9 +85,10 @@ object VideoTypes {
         return ext in EXTENSIONS || ext in ARCHIVE
     }
 
-    fun isNoise(fileName: String): Boolean {
+    fun isNoise(fileName: String, words: Collection<String> = DEFAULT_EXCLUDE_WORDS): Boolean {
+        if (words.isEmpty()) return false
         val lower = fileName.lowercase()
-        return NOISE_MARKERS.any { lower.contains(it) }
+        return words.any { it.isNotBlank() && lower.contains(it.lowercase()) }
     }
 }
 
