@@ -705,7 +705,7 @@ class TaskRunner(
      * - 任务指定了季（季名里能解析出季号）→ 该季最新集号；否则整部剧最新集号
      * - 任何网络/解析异常都吞掉，只当没绑定，绝不让 TMDB 挂掉整个同步
      */
-    private suspend fun resolveTmdb(task: TaskEntity): TmdbLatest {
+    private suspend fun resolveTmdb(task: TaskEntity, withWeekdays: Boolean = true): TmdbLatest {
         val tvId = task.tmdbId ?: return TmdbLatest(0, emptyList()).also {
             android.util.Log.i("TmdbResolve", "任务「${task.name}」没有 tmdbId，卡片按 UNKNOWN")
         }
@@ -722,7 +722,7 @@ class TaskRunner(
         // - 指定季（含 0 特别版）→ 只用这一季的集数和这一季的已播集号
         // - 平铺 → 等同「第 1 季」，不再偷偷换成「最后一集所在的那一季」
         // - 多季 → 每季集数相加当总数，已播集也用累计口径，盘里同样累计
-        val weekdays = client.inferWeekdays(tvId, info)
+        val weekdays = if (withWeekdays) client.inferWeekdays(tvId, info) else emptyList()
         val multi = task.seasonNo == TaskEntity.SEASON_MULTI
         // 自定义分季：TMDB 把多篇并成一季（如《一念永恒》S1 200 集），
         // 但资源按篇分目录、集号从 1 起；用「本季起点 + 本季集数」换算，不查 TMDB 季号。
@@ -774,6 +774,25 @@ class TaskRunner(
                     "latest=${it.latestEpisode} total=${it.totalEpisodes} weekdays=${it.weekdays}",
             )
         }
+    }
+
+    /**
+     * 打开 App 时的轻量刷新：只查 TMDB 最新集/总集数并写回快照。
+     *
+     * 与 [run] 的区别是**不登录网盘、不扫目录、不转存**，只复用 [resolveTmdb] 的
+     * 季度/多季/自定义分季口径，把结果写回卡片用的快照。失败返回 false，由调用方
+     * 保留旧快照，下次打开再补。
+     */
+    suspend fun refreshTmdb(task: TaskEntity): Boolean {
+        if (task.tmdbId == null) return false
+        val tmdb = resolveTmdb(task, withWeekdays = false)
+        if (!tmdb.bound) return false
+        repo.updateTmdbSnapshot(task.id, tmdb.latestEpisode, tmdb.totalEpisodes)
+        android.util.Log.i(
+            "TmdbRefresh",
+            "task=${task.name} latest=${tmdb.latestEpisode} total=${tmdb.totalEpisodes}",
+        )
+        return true
     }
 
     /** 多季：把各正季的已播集数加起来（季内集号各从 1 起，只能按集数累加） */

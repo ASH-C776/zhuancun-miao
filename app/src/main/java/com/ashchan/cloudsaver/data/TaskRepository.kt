@@ -139,6 +139,29 @@ class TaskRepository(private val db: AppDatabase) {
     suspend fun saveSnapshot(snapshot: SnapshotEntity) = snapshotDao.upsert(snapshot)
 
     /**
+     * 打开 App 的轻量 TMDB 刷新：只改 TMDB 最新集/总集数，以及由此重算的缺口与状态。
+     *
+     * 不碰本地集数、最后同步时间、失败标记，避免卡片把「刚查了一次 TMDB」
+     * 误显示成「刚跑完一轮转存」。任务还没有快照时先建默认行（local=0），
+     * 卡片会显示 E— → 最新集，用户自己决定要不要点这张卡刷新。
+     */
+    suspend fun updateTmdbSnapshot(taskId: Long, latest: Int, total: Int) {
+        var old = snapshotDao.getByTask(taskId)
+        if (old == null) {
+            snapshotDao.insertIfAbsent(SnapshotEntity(taskId = taskId))
+            old = snapshotDao.getByTask(taskId)
+        }
+        if (old == null) return
+        snapshotDao.updateTmdbFields(
+            taskId = taskId,
+            latest = latest,
+            total = total,
+            missing = SnapshotCalc.missing(old.localEpisodes, latest, total),
+            status = SnapshotCalc.status(old.localEpisodes, latest, total, old.addedEpisodes),
+        )
+    }
+
+    /**
      * 一次执行结束后统一落库：快照 + 执行记录 + 记录裁剪。
      * [report] 为 null 表示执行前就失败（如未登录），此时只写失败记录不动快照。
      */

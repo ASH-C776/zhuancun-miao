@@ -272,6 +272,12 @@ class MainActivity : ComponentActivity() {
         handleShareIntent(intent)
     }
 
+    override fun onStart() {
+        super.onStart()
+        // 打开 App / 从后台回前台：每天轻刷一次 TMDB 最新集，只更新卡片，不跑转存
+        tasksViewModel.refreshTmdbOnOpen()
+    }
+
     private companion object {
         const val PREFS_NAME = "app_settings"
         const val KEY_THEME_MODE = "theme_mode"

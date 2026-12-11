@@ -80,6 +80,26 @@ interface SnapshotDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(snapshot: SnapshotEntity)
 
+    /**
+     * 只更新 TMDB 相关列。打开 App 的轻量刷新不能整体 upsert，
+     * 否则会把同时进行的单卡转存刚写进去的本地集数覆盖回旧值。
+     */
+    @Query(
+        "UPDATE snapshots SET tmdbLatest = :latest, tmdbTotal = :total, " +
+            "missing = :missing, status = :status WHERE taskId = :taskId"
+    )
+    suspend fun updateTmdbFields(
+        taskId: Long,
+        latest: Int,
+        total: Int,
+        missing: Int,
+        status: String,
+    ): Int
+
+    /** 任务从来没有快照时先插一条默认行；已有行绝不覆盖 */
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertIfAbsent(snapshot: SnapshotEntity): Long
+
     @Query("DELETE FROM snapshots WHERE taskId = :taskId")
     suspend fun deleteByTask(taskId: Long)
 }

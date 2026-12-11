@@ -21,6 +21,8 @@ import com.ashchan.cloudsaver.storage.CredentialStore
 import com.ashchan.cloudsaver.storage.RuleStore
 import com.ashchan.cloudsaver.storage.TmdbStore
 import com.ashchan.cloudsaver.transfer.TaskRunner
+import com.ashchan.cloudsaver.sync.TmdbRefreshPrefs
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -29,6 +31,8 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.time.LocalDate
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * 任务列表页的 ViewModel：任务 CRUD + 单条/全部执行编排。
@@ -102,6 +106,9 @@ class TasksViewModel(
     private val _progress = MutableStateFlow<String?>(null)
     val progress: StateFlow<String?> = _progress.asStateFlow()
 
+    /** 打开 App 的 TMDB 轻刷新是否已经在跑（防止 Activity 连续重入） */
+    private val tmdbRefreshRunning = AtomicBoolean(false)
+
     init {
         // 必须写在这些 StateFlow 声明之后：Kotlin 按声明顺序初始化属性，
         // init 提前跑会让 _running / _finished / _progress 还是 null（上一版就是这里秒闪）。
@@ -133,6 +140,47 @@ class TasksViewModel(
             runCatching {
                 val keep = repo.tasks().mapNotNull { it.tmdbId }.toSet()
                 posterStore.gc(keep)
+            }
+        }
+    }
+
+    /**
+     * 打开 App 时刷一次 TMDB 最新集。
+     *
+     * 只走 [TaskRunner.refreshTmdb]，不登录网盘、不扫目录、不转存；每天成功一次，
+     * 失败 5 分钟后下次打开再试。手动刷新/一键全部期间跳过，避免和整轮任务抢写快照。
+     */
+    fun refreshTmdbOnOpen() {
+        if (!tmdbRefreshRunning.compareAndSet(false, true)) return
+        val today = LocalDate.now().toString()
+        val now = System.currentTimeMillis()
+        val prefs = TmdbRefreshPrefs(appContext)
+        if (!prefs.shouldRefresh(today, now)) {
+            tmdbRefreshRunning.set(false)
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                // 正有一轮转存在跑：这轮结束会自己写 TMDB，打开时不再插队
+                if (com.ashchan.cloudsaver.sync.TaskRunBus.phases.value.isNotEmpty()) return@launch
+                val tasks = repo.enabledTasks().filter { it.tmdbId != null }
+                if (tasks.isEmpty()) return@launch
+                var tried = 0
+                var ok = 0
+                tasks.forEach { task ->
+                    if (com.ashchan.cloudsaver.sync.TaskRunBus.phases.value.containsKey(task.id)) {
+                        return@forEach
+                    }
+                    tried++
+                    if (runCatching { runner.refreshTmdb(task) }.getOrDefault(false)) ok++
+                }
+                if (tried == 0) return@launch
+                // 只要有一条刷成功就记「今天已刷」，避免整点反复打 TMDB；
+                // 个别失败的任务旧值留着，下次打开/手动刷新还能补。
+                if (ok > 0) prefs.markSuccess(today, System.currentTimeMillis())
+                else prefs.markAttempt(System.currentTimeMillis())
+            } finally {
+                tmdbRefreshRunning.set(false)
             }
         }
     }
