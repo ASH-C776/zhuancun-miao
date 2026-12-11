@@ -31,7 +31,6 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import java.time.LocalDate
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -147,15 +146,14 @@ class TasksViewModel(
     /**
      * 打开 App 时刷一次 TMDB 最新集。
      *
-     * 只走 [TaskRunner.refreshTmdb]，不登录网盘、不扫目录、不转存；每天成功一次，
-     * 失败 5 分钟后下次打开再试。手动刷新/一键全部期间跳过，避免和整轮任务抢写快照。
+     * 只走 [TaskRunner.refreshTmdb]，不登录网盘、不扫目录、不转存；成功刷新后
+     * 30 分钟内不再刷，失败 5 分钟后下次打开再试。手动刷新/一键全部期间跳过，避免和整轮任务抢写快照。
      */
     fun refreshTmdbOnOpen() {
         if (!tmdbRefreshRunning.compareAndSet(false, true)) return
-        val today = LocalDate.now().toString()
         val now = System.currentTimeMillis()
         val prefs = TmdbRefreshPrefs(appContext)
-        if (!prefs.shouldRefresh(today, now)) {
+        if (!prefs.shouldRefresh(now)) {
             tmdbRefreshRunning.set(false)
             return
         }
@@ -175,9 +173,9 @@ class TasksViewModel(
                     if (runCatching { runner.refreshTmdb(task) }.getOrDefault(false)) ok++
                 }
                 if (tried == 0) return@launch
-                // 只要有一条刷成功就记「今天已刷」，避免整点反复打 TMDB；
+                // 只要有一条刷成功就记「30 分钟内已刷」，避免反复切前台打 TMDB；
                 // 个别失败的任务旧值留着，下次打开/手动刷新还能补。
-                if (ok > 0) prefs.markSuccess(today, System.currentTimeMillis())
+                if (ok > 0) prefs.markSuccess(System.currentTimeMillis())
                 else prefs.markAttempt(System.currentTimeMillis())
             } finally {
                 tmdbRefreshRunning.set(false)

@@ -274,7 +274,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        // 打开 App / 从后台回前台：每天轻刷一次 TMDB 最新集，只更新卡片，不跑转存
+        // 打开 App / 从后台回前台：30 分钟内最多轻刷一次 TMDB 最新集，只更新卡片，不跑转存
         tasksViewModel.refreshTmdbOnOpen()
     }
 
