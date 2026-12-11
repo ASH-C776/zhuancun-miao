@@ -1,26 +1,13 @@
 package com.ashchan.cloudsaver.transfer
 
-import com.ashchan.cloudsaver.core.adapter.CloudDriveAdapter
-import com.ashchan.cloudsaver.core.model.DriveFile
-import com.ashchan.cloudsaver.core.model.RenameRule
-import com.ashchan.cloudsaver.core.model.VideoTypes
-import com.ashchan.cloudsaver.data.SeasonParser
+import com.ashchan.cloudsaver.core.model.DriveType
 import com.ashchan.cloudsaver.data.TaskRepository
 import com.ashchan.cloudsaver.data.db.RunRecordEntity
 import com.ashchan.cloudsaver.data.db.TaskEntity
-import com.ashchan.cloudsaver.rename.FileNameContext
-import com.ashchan.cloudsaver.rename.RenameEngine
+import com.ashchan.cloudsaver.drive.DriveSession
+import com.ashchan.cloudsaver.rename.RenameCore
 import com.ashchan.cloudsaver.storage.CredentialStore
 import com.ashchan.cloudsaver.storage.RuleStore
-import com.ashchan.cloudsaver.drive.DriveSession
-import com.ashchan.cloudsaver.core.model.DriveType
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
 
 /**
  * 统一重命名：只对**任务已转存目录里**的文件重跑命名规则。
@@ -34,20 +21,14 @@ import kotlinx.coroutines.sync.withPermit
  *
  * 与 [TreeSyncEngine] 的区别：那边是「转存 + 改名」一条链，这里只做后者，
  * 因此可以独立于转存重跑，修复「转存完了但改名被中断」的残留。
+ *
+ * 真正的扫描 / 算名 / 冲突 / 执行逻辑在 [RenameCore]：这里只负责把任务翻译成参数并写运行日志。
  */
 class RenamePass(
     private val repo: TaskRepository,
     private val credentialStore: CredentialStore,
     private val ruleStore: RuleStore? = null,
 ) {
-
-    companion object {
-        private const val MAX_DEPTH = 3
-        private const val CONCURRENCY = 2
-        private const val ATTEMPTS = 4
-        private const val RETRY_DELAY_MS = 1000L
-        private const val THROTTLE_DELAY_MS = 2500L
-    }
 
     data class Result(
         val scanned: Int,
@@ -60,13 +41,6 @@ class RenamePass(
         val notes: List<String>,
         /** 整体是否成功（没有失败项，且不是因为前置条件缺失直接退出） */
         val ok: Boolean,
-    )
-
-    private data class Entry(
-        val dirFid: String,
-        val dirNames: List<String>,
-        val season: Int,
-        val file: DriveFile,
     )
 
     /**
@@ -100,213 +74,76 @@ class RenamePass(
         val nameFid = baseItems.firstOrNull { it.isDir && it.name == folderName }?.fid
             ?: throw IllegalStateException("找不到任务目录「$folderName」，可能已被移动或删除")
 
-        val roots = resolveRoots(adapter, task, nameFid)
-        val entries = mutableListOf<Entry>()
-        roots.forEach { (fid, dirNames) -> collect(adapter, fid, dirNames, entries) }
+        // 本次要扫的根目录：指定季只扫该季；多季/平铺从剧名根目录递归
+        val rootFid: String
+        val rootNames: List<String>
+        val seasonOverride: Int?
+        when {
+            task.seasonNo == TaskEntity.SEASON_MULTI -> {
+                rootFid = nameFid
+                rootNames = emptyList()
+                seasonOverride = null
+            }
+            task.seasonNo >= TaskEntity.SEASON_SPECIALS -> {
+                val seasonName = "Season ${task.seasonNo}"
+                val seasonFid = adapter.listFiles(nameFid).getOrNull().orEmpty()
+                    .firstOrNull { it.isDir && it.name == seasonName }?.fid
+                    ?: throw IllegalStateException("找不到季目录「$seasonName」")
+                rootFid = seasonFid
+                rootNames = listOf(seasonName)
+                seasonOverride = task.seasonNo
+            }
+            else -> {
+                rootFid = nameFid
+                rootNames = emptyList()
+                seasonOverride = null
+            }
+        }
 
-        onPhase("识别集号 ${entries.size}")
-        val scanned = entries.size
+        val core = RenameCore(adapter, rule)
+        val plan = core.plan(
+            rootFid = rootFid,
+            rootDirNames = rootNames,
+            showName = task.name,
+            seasonOverride = seasonOverride,
+            onPhase = onPhase,
+        )
+        val scanned = plan.entries.size
         if (scanned == 0) return finish(task, startedAt, "目录里没有视频文件", scanned = 0)
 
-        // 按目录分批算新名：补零宽度按该目录的最大集号决定（与转存时一致）
-        val byDir = entries.groupBy { it.dirFid }
-        val plans = mutableListOf<Triple<Entry, String, Boolean>>() // entry / 新名 / 是否已正确
-        var unparsed = 0
-        var unmatched = 0
-        byDir.forEach { (_, list) ->
-            val width = list.mapNotNull { episodeOf(it.file.name) }.maxOrNull()?.toString()?.length?.coerceAtLeast(2) ?: 2
-            list.forEach { entry ->
-                val ep = episodeOf(entry.file.name)
-                if (ep == null) {
-                    unparsed++
-                    return@forEach
-                }
-                val newName = applyRule(rule, entry, width, task.name) ?: run {
-                    unmatched++
-                    return@forEach
-                }
-                plans += Triple(entry, newName, newName == entry.file.name)
-            }
-        }
+        val exec = core.execute(plan) { done, total -> onPhase("重命名 $done/$total") }
 
-        // 冲突预判：目标名已存在，或同一目录内两个文件撞同一新名
-        val existing = mutableMapOf<String, MutableSet<String>>()
-        entries.forEach { e ->
-            existing.getOrPut(e.dirFid) { mutableSetOf() } += e.file.name
-        }
-        val plannedNames = mutableMapOf<String, MutableSet<String>>()
-        // 本轮会被改掉的原名：用于放行「整体移位」式改名（01→02、02→03 这类不该被判冲突）
-        val plannedAway = mutableMapOf<String, MutableSet<String>>()
-        plans.forEach { (entry, _, same) ->
-            if (!same) plannedAway.getOrPut(entry.dirFid) { mutableSetOf() } += entry.file.name
-        }
-        val todo = mutableListOf<Pair<Entry, String>>()
-        var alreadyOk = 0
-        var conflicts = 0
-        val conflictNotes = mutableListOf<String>()
-        plans.forEach { (entry, newName, same) ->
-            if (same) {
-                alreadyOk++
-                return@forEach
-            }
-            val used = existing[entry.dirFid].orEmpty()
-            val movingAway = plannedAway[entry.dirFid].orEmpty()
-            if (newName in used && newName !in movingAway) {
-                conflicts++
-                if (conflictNotes.size < 5) conflictNotes += "${entry.file.name} → $newName（已存在）"
-                return@forEach
-            }
-            val bucket = plannedNames.getOrPut(entry.dirFid) { mutableSetOf() }
-            if (!bucket.add(newName)) {
-                conflicts++
-                if (conflictNotes.size < 5) conflictNotes += "${entry.file.name} → $newName（同集撞名）"
-                return@forEach
-            }
-            todo += entry to newName
-        }
+        val alreadyOk = plan.count(RenameCore.PlanStatus.ALREADY_OK)
+        val conflicts = plan.count(RenameCore.PlanStatus.CONFLICT)
+        val unresolved = plan.count(RenameCore.PlanStatus.UNRESOLVED)
+        val skipped = plan.skippedNoEpisode + plan.skippedNoRuleMatch + unresolved
 
-        // 真正改名：并发 2 + 退避重试（光鸭连续改名会限流）
-        val failures = java.util.Collections.synchronizedList(mutableListOf<String>())
-        val renamedCounter = java.util.concurrent.atomic.AtomicInteger(0)
-        if (todo.isNotEmpty()) {
-            val total = todo.size
-            val done = java.util.concurrent.atomic.AtomicInteger(0)
-            coroutineScope {
-                val slots = Semaphore(CONCURRENCY)
-                todo.map { (entry, newName) ->
-                    async(Dispatchers.IO) {
-                        slots.withPermit {
-                            val reason = renameWithRetry(adapter, entry.file.fid, newName)
-                            if (reason == null) {
-                                renamedCounter.incrementAndGet()
-                            } else {
-                                failures += "改名失败：${entry.file.name} → $newName（$reason）"
-                            }
-                            val n = done.incrementAndGet()
-                            onPhase("重命名 $n/$total")
-                        }
-                    }
-                }.awaitAll()
-            }
-        }
+        val conflictNotes = plan.entries
+            .filter { it.status == RenameCore.PlanStatus.CONFLICT }
+            .take(5)
+            .map { "${it.file.name} → ${it.newName}（${it.note ?: "冲突"}）" }
 
-        val renamed = renamedCounter.get()
         onPhase("收尾")
         val notes = mutableListOf<String>()
-        notes += "检查 $scanned 个 · 改名 $renamed · 已正确 $alreadyOk · 冲突 $conflicts · 失败 ${failures.size}" +
-            (if (unparsed > 0) " · 无法识别 $unparsed" else "") +
-            (if (unmatched > 0) " · 规则不匹配 $unmatched" else "")
+        notes += "检查 $scanned 个 · 改名 ${exec.renamed.size} · 已正确 $alreadyOk · 冲突 $conflicts · 失败 ${exec.failures.size}" +
+            (if (plan.skippedNoEpisode > 0) " · 无法识别 ${plan.skippedNoEpisode}" else "") +
+            (if (plan.skippedNoRuleMatch > 0) " · 规则不匹配 ${plan.skippedNoRuleMatch}" else "")
         notes += conflictNotes
+
         return finish(
             task = task,
             startedAt = startedAt,
             message = "",
             scanned = scanned,
-            renamed = renamed,
+            renamed = exec.renamed.size,
             alreadyOk = alreadyOk,
             conflicts = conflicts,
-            failed = failures.size,
-            skipped = unparsed + unmatched,
-            failures = failures.toList(),
+            failed = exec.failures.size,
+            skipped = skipped,
+            failures = exec.failures,
             notes = notes,
         )
     }
-
-    // ---------------- 目录 --------------
-
-    /** 本次要扫的根目录：指定季只扫该季；平铺扫剧名目录；多季扫所有子目录 + 根下文件 */
-    private suspend fun resolveRoots(
-        adapter: CloudDriveAdapter,
-        task: TaskEntity,
-        nameFid: String,
-    ): List<Pair<String, List<String>>> {
-        val items = adapter.listFiles(nameFid).getOrNull().orEmpty()
-        return when {
-            task.seasonNo == TaskEntity.SEASON_MULTI -> {
-                // 只从剧名根目录递归一次：collect 本身已经下钻所有子目录，
-                // 以前再把每个 Season 目录单独当一个根，同一批文件会被扫两遍 ——
-                // 「检查 N / 冲突 Z」直接翻倍，第二次必然和自己撞名。
-                listOf(nameFid to emptyList())
-            }
-            task.seasonNo >= TaskEntity.SEASON_SPECIALS -> {
-                val seasonName = "Season ${task.seasonNo}"
-                val seasonFid = items.firstOrNull { it.isDir && it.name == seasonName }?.fid
-                    ?: throw IllegalStateException("找不到季目录「$seasonName」")
-                listOf(seasonFid to listOf(seasonName))
-            }
-            else -> listOf(nameFid to emptyList())
-        }
-    }
-
-    /** 递归收集视频文件，跳过过深目录；不跟随任何「移动/新建」动作 */
-    private suspend fun collect(
-        adapter: CloudDriveAdapter,
-        dirFid: String,
-        dirNames: List<String>,
-        out: MutableList<Entry>,
-        depth: Int = 0,
-    ) {
-        val items = adapter.listFiles(dirFid).getOrNull() ?: return
-        val season = SeasonParser.parse(dirNames.lastOrNull().orEmpty())
-            ?: dirNames.mapNotNull { SeasonParser.parse(it) }.lastOrNull()
-            ?: TaskEntity.SEASON_FLAT
-        items.filter { !it.isDir && VideoTypes.isVideoLike(it.name) }.forEach {
-            out += Entry(dirFid, dirNames, season, it)
-        }
-        if (depth >= MAX_DEPTH) return
-        items.filter { it.isDir }.forEach { child ->
-            collect(adapter, child.fid, dirNames + child.name, out, depth + 1)
-        }
-    }
-
-    // ---------------- 命名 --------------
-
-    private fun episodeOf(fileName: String): Int? = FileNameContext(fileName).episodeRaw?.toIntOrNull()
-
-    /**
-     * 生成新名；规则没匹配上返回 null（该文件记为「规则不匹配」而跳过）。
-     *
-     * 季号以所在目录为准：把 `{SXX}` 提前替换掉，避免文件名里的季号和目录不一致时改错。
-     */
-    private fun applyRule(rule: RenameRule, entry: Entry, epWidth: Int, taskName: String): String? {
-        val fileName = entry.file.name
-        // 规则自身是否命中（applyRule 不暴露匹配状态，先用同一个正则判断）
-        val matched = runCatching {
-            java.util.regex.Pattern.compile(rule.pattern, java.util.regex.Pattern.CASE_INSENSITIVE)
-                .matcher(fileName).find()
-        }.getOrDefault(false)
-        if (!matched) return null
-
-        val season = when {
-            entry.season >= 0 -> entry.season
-            else -> 1
-        }
-        val replace = rule.replace.replace("{SXX}", "S%02d".format(season))
-        val applied = RenameEngine().applyRule(rule.copy(replace = replace), fileName, taskName = taskName, epWidth = epWidth)
-        if (applied.unresolvedPlaceholders.isNotEmpty()) return null
-        val newName = applied.newName.trim()
-        if (newName.isEmpty() || newName.contains('/')) return null
-        return newName
-    }
-
-    private suspend fun renameWithRetry(adapter: CloudDriveAdapter, fid: String, newName: String): String? {
-        var reason: String? = "改名请求异常"
-        var attempt = 0
-        while (attempt < ATTEMPTS) {
-            val result = runCatching { adapter.renameFile(fid, newName) }.getOrNull()
-            if (result?.isSuccess == true) return null
-            reason = result?.exceptionOrNull()?.message ?: "改名请求异常（$newName）"
-            attempt++
-            if (attempt < ATTEMPTS) {
-                val wait = if (isThrottled(reason.orEmpty())) THROTTLE_DELAY_MS * attempt else RETRY_DELAY_MS * attempt
-                delay(wait)
-            }
-        }
-        return reason
-    }
-
-    private fun isThrottled(message: String): Boolean =
-        message.contains("频繁") || message.contains("127") || message.contains("rate", true)
 
     // ---------------- 收尾 --------------
 
@@ -354,7 +191,3 @@ class RenamePass(
         return if (task.folderWithTmdbId && id != null) "$base tmdb-$id" else base
     }
 }
-
-
-
-

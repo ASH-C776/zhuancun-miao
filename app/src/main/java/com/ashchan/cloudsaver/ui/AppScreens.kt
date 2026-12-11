@@ -181,7 +181,10 @@ fun AppRoot(
                 tasksViewModel.clearEdit()
                 viewModel.go(Screen.NEW_TASK)
             }
-            MainTab.RUNLOG -> viewModel.go(Screen.RUNLOG)
+            MainTab.FILES -> {
+                tasksViewModel.clearEdit()
+                viewModel.go(Screen.FILES)
+            }
             MainTab.SETTINGS -> viewModel.go(Screen.SETTINGS)
         }
     }
@@ -198,6 +201,7 @@ fun AppRoot(
                 viewModel.go(Screen.NEW_TASK)
             },
             startWithNewTaskDialog = openNewTaskOnLaunch,
+            onOpenLog = { viewModel.go(Screen.RUNLOG) },
             onSelectTab = { goTab(it) },
         )
         Screen.NEW_TASK -> {
@@ -228,8 +232,32 @@ fun AppRoot(
         Screen.RUNLOG -> com.ashchan.cloudsaver.ui.tasks.RunLogScreen(
             viewModel = tasksViewModel,
             onBack = { viewModel.go(Screen.TASKS) },
-            onSelectTab = { goTab(it) },
         )
+        Screen.FILES -> {
+            val appCtx = LocalContext.current.applicationContext
+            val toolFactory = remember(appCtx) {
+                object : ViewModelProvider.Factory {
+                    override fun <T : ViewModel> create(modelClass: Class<T>, extras: CreationExtras): T {
+                        @Suppress("UNCHECKED_CAST")
+                        return com.ashchan.cloudsaver.ui.tools.RenameToolViewModel(
+                            context = appCtx,
+                            credentialStore = CredentialStore.get(appCtx),
+                            ruleStore = RuleStore(appCtx),
+                        ) as T
+                    }
+                }
+            }
+            val toolViewModel: com.ashchan.cloudsaver.ui.tools.RenameToolViewModel =
+                androidx.lifecycle.viewmodel.compose.viewModel(
+                    key = "rename-tool",
+                    factory = toolFactory,
+                )
+            com.ashchan.cloudsaver.ui.tools.RenameToolScreen(
+                viewModel = toolViewModel,
+                onSelectTab = { goTab(it) },
+                onExit = { viewModel.go(Screen.TASKS) },
+            )
+        }
         Screen.SETTINGS -> SettingsScreen(viewModel, themeMode, onThemeModeChange, updateManager, onSelectTab = { goTab(it) })
         Screen.ABOUT -> AboutScreen(viewModel, updateManager)
         Screen.DONATE -> DonateScreen(viewModel)

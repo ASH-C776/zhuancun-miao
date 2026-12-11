@@ -105,9 +105,13 @@ fun TaskListScreen(
     onOpenNewTask: () -> Unit = {},
     onOpenEdit: (TaskEntity) -> Unit = {},
     startWithNewTaskDialog: Boolean = false,
+    onOpenLog: () -> Unit = {},
     onSelectTab: (com.ashchan.cloudsaver.ui.MainTab) -> Unit = {},
 ) {
     val cards by viewModel.cards.collectAsStateWithLifecycle()
+    val recentRuns by viewModel.recentRuns.collectAsStateWithLifecycle()
+    // 最近一条运行记录失败 → 日志图标挂红点，提示「有东西出错了，去日志里看」
+    val hasFailure = remember(recentRuns) { recentRuns.any { !it.ok } }
     val toast by viewModel.toast.collectAsStateWithLifecycle()
     val error by viewModel.error.collectAsStateWithLifecycle()
     val running by viewModel.running.collectAsStateWithLifecycle()
@@ -160,7 +164,27 @@ fun TaskListScreen(
                         }
                     }
                 },
-                // 顶栏不再放高频操作：刷新/日志/设置统一挪到右下拇指区（见下方 floatingActionButton）
+                // 顶栏只放低频入口：日志挪到右上角图标（高频刷新/设置仍在右下拇指区）
+                actions = {
+                    Box {
+                        IconButton(onClick = onOpenLog) {
+                            Icon(
+                                Icons.Filled.List,
+                                contentDescription = "运行日志",
+                                modifier = Modifier.size(24.dp),
+                            )
+                        }
+                        if (hasFailure) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(top = 10.dp, end = 10.dp)
+                                    .size(8.dp)
+                                    .background(MaterialTheme.colorScheme.error, CircleShape),
+                            )
+                        }
+                    }
+                },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.surface,
                 ),

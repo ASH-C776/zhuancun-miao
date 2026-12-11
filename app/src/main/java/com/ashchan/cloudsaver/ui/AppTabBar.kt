@@ -18,7 +18,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.List
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -33,13 +33,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 
 /**
- * 底栏四个主栏目。名称统一 2 字：任务 / 添加 / 日志 / 设置。
+ * 底栏四个主栏目。名称统一 2 字：任务 / 添加 / 文件 / 设置。
  * 图标引用的是 material-icons-core 里已有的四个，不额外引扩展库。
+ * 「文件」放原来「日志」的位置（第 3 格）：任务是列表、添加是动作、文件是工具、设置是配置。
  */
 enum class MainTab(val label: String, val icon: ImageVector) {
     TASKS("任务", Icons.Filled.Home),
     ADD("添加", Icons.Filled.Add),
-    RUNLOG("日志", Icons.Filled.List),
+    FILES("文件", Icons.Filled.Edit),
     SETTINGS("设置", Icons.Filled.Settings),
 }
 

@@ -20,8 +20,12 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-/** 页面导航状态 */
-enum class Screen { TASKS, NEW_TASK, RUNLOG, SETTINGS, ABOUT, DONATE }
+/**
+ * 页面导航状态。
+ * RUNLOG 仍是独立页面，但不再是底栏栏目，改为任务页顶栏图标进入的二级页；
+ * FILES 接替底栏第 3 格（文件工具页）。
+ */
+enum class Screen { TASKS, NEW_TASK, FILES, RUNLOG, SETTINGS, ABOUT, DONATE }
 
 /** 项目仓库（更新检测与跳转均基于此） */
 const val REPO_URL = "https://github.com/ASH-C776/zhuancun-miao"
