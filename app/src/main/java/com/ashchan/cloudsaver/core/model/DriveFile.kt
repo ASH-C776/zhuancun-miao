@@ -10,6 +10,7 @@ package com.ashchan.cloudsaver.core.model
  * @param fidToken 分享上下文令牌（夸克转存需要 fid_token；光鸭为 null）
  * @param parentFid 父目录 ID（分享列表内）
  * @param source 数据来源：SHARE=分享内文件，MINE=我的网盘文件，SAVED=转存后新文件
+ * @param mtime 最后修改时间（Unix 毫秒）；网盘没返回时为 null，用于「最近修改」排序
  */
 data class DriveFile(
     val fid: String,
@@ -19,6 +20,7 @@ data class DriveFile(
     val fidToken: String? = null,
     val parentFid: String? = null,
     val source: FileSource = FileSource.SHARE,
+    val mtime: Long? = null,
 ) {
     val extension: String
         get() = name.substringAfterLast('.', "").lowercase()

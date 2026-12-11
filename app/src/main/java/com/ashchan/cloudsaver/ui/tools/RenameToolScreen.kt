@@ -24,8 +24,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -39,6 +42,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -55,10 +59,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ashchan.cloudsaver.rename.RenameCore
+import com.ashchan.cloudsaver.storage.RenameToolPrefs
 import com.ashchan.cloudsaver.ui.AppTabBar
 import com.ashchan.cloudsaver.ui.MainTab
 
@@ -98,9 +104,25 @@ fun RenameToolScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("文件", fontWeight = FontWeight.SemiBold) },
+                title = {
+                    Text(
+                        text = if (state.picking) "选择目录" else "文件",
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                },
+                navigationIcon = {
+                    if (state.picking) {
+                        IconButton(onClick = { viewModel.cancelPick() }) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "返回",
+                                modifier = Modifier.size(24.dp),
+                            )
+                        }
+                    }
+                },
                 actions = {
-                    if (state.step == RenameStep.SELECT) {
+                    if (state.step == RenameStep.SELECT && state.picking) {
                         IconButton(onClick = { viewModel.refresh() }, enabled = !state.browsing) {
                             Icon(Icons.Filled.Refresh, contentDescription = "刷新列表", modifier = Modifier.size(24.dp))
                         }
@@ -121,7 +143,8 @@ fun RenameToolScreen(
                 .padding(padding)
                 .fillMaxSize(),
         ) {
-            StepBar(state.step)
+            // 二级页是全屏目录选择器，不显示步骤条
+            if (!state.picking) StepBar(state.step)
             when (state.step) {
                 RenameStep.SELECT -> SelectStep(viewModel, state)
                 RenameStep.SETUP -> SetupStep(viewModel, state)
@@ -193,6 +216,93 @@ private fun StepBar(step: RenameStep) {
 
 @Composable
 private fun SelectStep(viewModel: RenameToolViewModel, state: RenameToolViewModel.State) {
+    if (state.picking) {
+        DirPickerStep(viewModel, state)
+    } else {
+        PickedSummaryStep(viewModel, state)
+    }
+}
+
+/**
+ * 首页只显示「选好的目录」，真正的浏览在二级页里做。
+ * 这样即使进到没有子文件夹的目录，也有明确的地方点「选这个目录」，不会再出现找不到下一步的问题。
+ */
+@Composable
+private fun PickedSummaryStep(viewModel: RenameToolViewModel, state: RenameToolViewModel.State) {
+    Column(Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
+        ) {
+            SectionTitle("当前目录")
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(Modifier.padding(14.dp)) {
+                    Text(
+                        text = state.drive?.displayName ?: "未选择网盘",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = state.pathText,
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = if (state.hasTarget) {
+                            "该目录下的文件会按规则批量改名"
+                        } else {
+                            "还没进到具体目录，点下面去选一个剧集文件夹"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+            OutlinedButton(
+                onClick = { viewModel.openPicker() },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(if (state.hasTarget) "重新选择目录" else "选择目录")
+            }
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = "只能选到具体文件夹（网盘根目录不支持批量改名）",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+
+        BottomBar {
+            Text(
+                text = state.currentDir?.name ?: "未选择目录",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Button(
+                onClick = { viewModel.setStep(RenameStep.SETUP) },
+                enabled = state.canNext,
+            ) { Text("下一步") }
+        }
+    }
+}
+
+/** 二级页：全屏目录浏览器，底栏常驻「选这个目录」，空目录也能确认 */
+@Composable
+private fun DirPickerStep(viewModel: RenameToolViewModel, state: RenameToolViewModel.State) {
+    // 时间排序时把修改时间显示出来，否则「按时间排」看不出凭什么排的
+    val timeFmt = remember { java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.CHINA) }
     Column(Modifier.fillMaxSize()) {
         // 网盘选择（只列已登录的）
         if (state.drives.size > 1) {
@@ -244,63 +354,145 @@ private fun SelectStep(viewModel: RenameToolViewModel, state: RenameToolViewMode
 
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-        if (state.browsing) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(Modifier.size(28.dp))
-            }
-        } else if (state.folders.isEmpty()) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text(
-                    "这个目录下没有子文件夹\n可以直接对当前目录里的文件改名",
+        ListToolbar(state, viewModel)
+
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+        // 用 weight 占住剩余高度，空态/加载态都不会把底栏挤出屏幕
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+            contentAlignment = Alignment.Center,
+        ) {
+            when {
+                state.browsing -> CircularProgressIndicator(Modifier.size(28.dp))
+                state.visibleFolders.isEmpty() -> Text(
+                    text = if (state.query.isNotBlank()) {
+                        "没有匹配「${state.query.trim()}」的文件夹"
+                    } else {
+                        "这个目录下没有子文件夹\n直接点右下角「选这个目录」即可对它里面的文件改名"
+                    },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    textAlign = TextAlign.Center,
                 )
-            }
-        } else {
-            LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(vertical = 4.dp)) {
-                items(state.folders, key = { it.fid }) { folder ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { viewModel.open(folder) }
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = folder.name,
-                            style = MaterialTheme.typography.bodyLarge,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Icon(
-                            Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                            contentDescription = null,
-                            modifier = Modifier.size(20.dp),
-                            tint = MaterialTheme.colorScheme.outline,
-                        )
+                else -> LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(vertical = 4.dp),
+                ) {
+                    items(state.visibleFolders, key = { it.fid }) { folder ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { viewModel.open(folder) }
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = folder.name,
+                                style = MaterialTheme.typography.bodyLarge,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (state.sortMode == RenameToolPrefs.SortMode.TIME) {
+                                Text(
+                                    text = folder.mtime?.let { timeFmt.format(java.util.Date(it)) } ?: "无时间",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 8.dp),
+                                )
+                            }
+                            Icon(
+                                Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                contentDescription = null,
+                                modifier = Modifier.size(20.dp),
+                                tint = MaterialTheme.colorScheme.outline,
+                            )
+                        }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 }
             }
         }
 
         BottomBar {
+            TextButton(onClick = { viewModel.cancelPick() }) { Text("取消") }
             Text(
-                text = state.currentDir?.name ?: "未选择目录",
+                text = state.currentDir?.name ?: "未选择",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
                 modifier = Modifier.weight(1f),
             )
             Button(
-                onClick = { viewModel.setStep(RenameStep.SETUP) },
-                enabled = state.canNext,
-            ) { Text("下一步") }
+                onClick = { viewModel.confirmPick() },
+                enabled = state.hasTarget && !state.browsing,
+            ) { Text("选这个目录") }
         }
     }
+}
+
+/**
+ * 列表工具条：搜索框 + 排序方式 + 排序方向。选目录页和预览页共用同一套控件，
+ * 搜索词也共用（切步骤时由 ViewModel 清空，避免上一页的搜索词把新列表筛成空）。
+ */
+@Composable
+private fun ListToolbar(state: RenameToolViewModel.State, viewModel: RenameToolViewModel) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+        OutlinedTextField(
+            value = state.query,
+            onValueChange = viewModel::setQuery,
+            singleLine = true,
+            placeholder = { Text("搜索名称") },
+            leadingIcon = {
+                Icon(Icons.Filled.Search, contentDescription = null, modifier = Modifier.size(18.dp))
+            },
+            trailingIcon = {
+                if (state.query.isNotEmpty()) {
+                    IconButton(onClick = { viewModel.clearQuery() }) {
+                        Icon(Icons.Filled.Close, contentDescription = "清空搜索", modifier = Modifier.size(18.dp))
+                    }
+                }
+            },
+            textStyle = MaterialTheme.typography.bodyMedium,
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 6.dp, bottom = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            FilterChip(
+                selected = state.sortMode == RenameToolPrefs.SortMode.NAME,
+                onClick = { viewModel.setSortMode(RenameToolPrefs.SortMode.NAME) },
+                label = { Text("名称") },
+            )
+            FilterChip(
+                selected = state.sortMode == RenameToolPrefs.SortMode.TIME,
+                onClick = { viewModel.setSortMode(RenameToolPrefs.SortMode.TIME) },
+                label = { Text("时间") },
+            )
+            Spacer(Modifier.weight(1f))
+            FilterChip(
+                selected = state.ascending,
+                onClick = { viewModel.toggleAscending() },
+                label = { Text(directionLabel(state)) },
+            )
+        }
+    }
+}
+
+/** 方向标签：名称用 A→Z，时间用新→旧，避免「升序」这种要翻译一遍才知道是哪个 */
+private fun directionLabel(state: RenameToolViewModel.State): String = when (state.sortMode) {
+    RenameToolPrefs.SortMode.NAME -> if (state.ascending) "A→Z" else "Z→A"
+    RenameToolPrefs.SortMode.TIME -> if (state.ascending) "旧→新" else "新→旧"
 }
 
 // ---------------- 第二步：规则与参数 ----------------
@@ -403,13 +595,23 @@ private fun PreviewStep(viewModel: RenameToolViewModel, state: RenameToolViewMod
         SummaryRow(plan)
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
+        ListToolbar(state, viewModel)
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
         if (plan.entries.isEmpty()) {
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 Text("目录里没有视频文件", color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+        } else if (state.visibleEntries.isEmpty()) {
+            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Text(
+                    "没有匹配「${state.query.trim()}」的文件",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         } else {
             LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(vertical = 4.dp)) {
-                items(plan.entries, key = { it.file.fid }) { item ->
+                items(state.visibleEntries, key = { it.file.fid }) { item ->
                     val selectable = item.status == RenameCore.PlanStatus.WILL_RENAME
                     val checked = item.file.fid in state.selected
                     Row(

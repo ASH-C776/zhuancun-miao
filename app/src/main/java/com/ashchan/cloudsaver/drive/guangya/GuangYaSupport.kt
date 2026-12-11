@@ -169,6 +169,36 @@ internal object GuangYaResp {
         return v?.toLongOrNull() ?: 0L
     }
 
+    /**
+     * 最后修改时间（Unix 毫秒，取不到返回 null）。
+     *
+     * 光鸭不同接口的字段名不统一，这里按常见名字依次尝试；
+     * 数值量级 < 1e11 的当作秒，统一乘 1000，避免 1970 年的鬼时间。
+     */
+    fun mtime(item: JsonObject): Long? {
+        val raw = pick(
+            item,
+            "mtime", "updateTime", "update_time", "updatedAt", "updated_at",
+            "modifyTime", "modify_time", "lastModifyTime", "utime",
+        ) ?: return null
+        val value = raw.toLongOrNull() ?: parseIsoTime(raw) ?: return null
+        if (value <= 0L) return null
+        return if (value in 1..99_999_999_999L) value * 1000 else value
+    }
+
+    /** 少数接口直接给 `2026-12-11 08:00:00` 这种字符串 */
+    private fun parseIsoTime(raw: String): Long? = runCatching {
+        val normalized = raw.replace('T', ' ').substringBefore('.').trim()
+        val fmt = when (normalized.length) {
+            19 -> "yyyy-MM-dd HH:mm:ss"
+            16 -> "yyyy-MM-dd HH:mm"
+            10 -> "yyyy-MM-dd"
+            else -> return@runCatching null
+        }
+        java.text.SimpleDateFormat(fmt, java.util.Locale.CHINA)
+            .parse(normalized)?.time
+    }.getOrNull()
+
     fun isDir(item: JsonObject): Boolean {
         for (key in listOf("dir", "isDir", "isFolder", "folder")) {
             val el = item.get(key) ?: continue

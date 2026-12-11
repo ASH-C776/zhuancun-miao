@@ -6,11 +6,13 @@ import androidx.lifecycle.viewModelScope
 import com.ashchan.cloudsaver.core.adapter.CloudDriveAdapter
 import com.ashchan.cloudsaver.core.model.DriveFile
 import com.ashchan.cloudsaver.core.model.DriveType
+import com.ashchan.cloudsaver.core.model.NameSort
 import com.ashchan.cloudsaver.core.model.RenameRule
 import com.ashchan.cloudsaver.core.model.RuleMode
 import com.ashchan.cloudsaver.drive.DriveSession
 import com.ashchan.cloudsaver.rename.RenameCore
 import com.ashchan.cloudsaver.storage.CredentialStore
+import com.ashchan.cloudsaver.storage.RenameToolPrefs
 import com.ashchan.cloudsaver.storage.RuleStore
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -62,30 +64,145 @@ class RenameToolViewModel(
         val undo: List<Pair<String, String>> = emptyList(),   // fid -> 原文件名
         val message: String? = null,
         val error: String? = null,
+
+        // 列表控制：排序方式 / 方向 / 搜索词（两个步骤共用一个搜索词，切步骤时清空）
+        val sortMode: RenameToolPrefs.SortMode = RenameToolPrefs.SortMode.NAME,
+        val ascending: Boolean = true,
+        val query: String = "",
+
+        /** 是否正停在「选择目录」二级页；false = 停在文件页首页的目录摘要 */
+        val picking: Boolean = false,
     ) {
         val currentDir: DirCrumb? get() = path.lastOrNull()
+
+        /** 目录选好了没：必须真的进到一个子目录，根目录不给选（避免在网盘根上批量改名） */
+        val hasTarget: Boolean get() = currentDir != null && !currentDir!!.isRoot
+
+        /** 路径的可读形式：光鸭云盘 / 剧集 / 某剧 */
+        val pathText: String
+            get() = path.joinToString(" / ") { it.name }.ifBlank { "还没有选择目录" }
+
         val rule: RenameRule? get() = rules.firstOrNull { it.key == ruleKey }
-        val canNext: Boolean get() = currentDir != null && !browsing
+        val canNext: Boolean get() = hasTarget && !browsing && !picking
         val selectableCount: Int get() = plan?.willRename?.size ?: 0
+
+        /** 当前目录里搜出来并排好序的文件夹 */
+        val visibleFolders: List<DriveFile> get() = sortFolders(folders.filter { it.name.matches(query) })
+
+        /** 预览里搜出来并排好序的条目 */
+        val visibleEntries: List<RenameCore.PlannedFile>
+            get() = plan?.entries.orEmpty()
+                .filter { it.file.name.matches(query) }
+                .sortedWith(entryOrder)
+
+        /** 名称升/降序 */
+        private val nameOrder: Comparator<String>
+            get() = if (ascending) NameSort else NameSort.reversed()
+
+        /** 时间：正序 = 旧→新，倒序 = 新→旧；取不到时间的永远排最后 */
+        private val timeOrder: Comparator<Long?>
+            get() = if (ascending) nullsLast(naturalOrder()) else nullsLast(reverseOrder())
+
+        private val entryOrder: Comparator<RenameCore.PlannedFile>
+            get() = when (sortMode) {
+                RenameToolPrefs.SortMode.NAME ->
+                    if (ascending) compareBy(nameOrder) { it.file.name }
+                    else compareByDescending(nameOrder) { it.file.name }
+                RenameToolPrefs.SortMode.TIME -> compareBy(timeOrder) { it.file.mtime }
+            }
+
+        private fun sortFolders(list: List<DriveFile>): List<DriveFile> {
+            val byMode: Comparator<DriveFile> = when (sortMode) {
+                RenameToolPrefs.SortMode.NAME ->
+                    if (ascending) compareBy(nameOrder) { it.name }
+                    else compareByDescending(nameOrder) { it.name }
+                RenameToolPrefs.SortMode.TIME -> compareBy(timeOrder) { it.mtime }
+            }
+            // 文件夹永远优先，排序只在文件之间比
+            return list.sortedWith(compareBy<DriveFile> { !it.isDir }.then(byMode))
+        }
+
+        private fun String.matches(q: String): Boolean =
+            q.isBlank() || contains(q.trim(), ignoreCase = true)
     }
 
     private val _state = MutableStateFlow(State())
     val state: StateFlow<State> = _state.asStateFlow()
 
     private var adapter: CloudDriveAdapter? = null
+    private val prefs = RenameToolPrefs(context)
 
     init {
         val rules = ruleStore.loadRules().filter { it.enabled && it.mode == RuleMode.RENAME }
         val drives = DriveType.entries.filter {
             credentialStore.loadCredential(it)?.isNotBlank() == true
         }
+        // 排序偏好跟着用户走，但只在家里没有数据时用，避免覆盖状态
         _state.update {
-            it.copy(rules = rules, ruleKey = rules.firstOrNull()?.key ?: "", drives = drives, drive = drives.firstOrNull())
+            it.copy(
+                rules = rules,
+                ruleKey = rules.firstOrNull()?.key ?: "",
+                drives = drives,
+                drive = drives.firstOrNull(),
+                sortMode = prefs.sortMode,
+                ascending = prefs.ascending,
+            )
         }
         drives.firstOrNull()?.let { loadRoot(it) }
     }
 
+    // ---------------- 排序 / 搜索 ----------------
+
+    fun setSortMode(mode: RenameToolPrefs.SortMode) {
+        // 切到时间排序时默认「新→旧」，这是大家最想先看到的顺序
+        val asc = if (mode == RenameToolPrefs.SortMode.TIME) false else _state.value.ascending
+        prefs.sortMode = mode
+        prefs.ascending = asc
+        _state.update { it.copy(sortMode = mode, ascending = asc) }
+    }
+
+    fun toggleAscending() {
+        val asc = !_state.value.ascending
+        prefs.ascending = asc
+        _state.update { it.copy(ascending = asc) }
+    }
+
+    fun setQuery(text: String) = _state.update { it.copy(query = text) }
+
+    fun clearQuery() = _state.update { it.copy(query = "") }
+
     // ---------------- 目录浏览 ----------------
+
+    /** 打开「选择目录」二级页；第一次进来还没有目录时顺手把根目录拉出来 */
+    fun openPicker() {
+        _state.update { it.copy(picking = true, error = null) }
+        val cur = _state.value
+        if (cur.path.isEmpty()) {
+            cur.drive?.let { loadRoot(it) }
+        } else {
+            // 回来时刷新一下当前目录，避免显示的是上次的旧列表
+            backTo(cur.path.size - 1)
+        }
+    }
+
+    /** 退出二级页，保留已选路径（点「取消」不该把上次选的目录清掉） */
+    fun cancelPick() = _state.update { it.copy(picking = false, query = "") }
+
+    /** 确认用当前目录：关掉二级页，并把剧名默认填成该目录名（用户改过就不覆盖） */
+    fun confirmPick() {
+        val cur = _state.value
+        if (!cur.hasTarget) {
+            _state.update { it.copy(error = "请再进一层，选一个具体的剧集文件夹") }
+            return
+        }
+        _state.update {
+            it.copy(
+                picking = false,
+                query = "",
+                showName = it.showName.ifBlank { cur.currentDir?.name.orEmpty() },
+            )
+        }
+    }
 
     fun selectDrive(type: DriveType) {
         if (_state.value.drive == type && _state.value.path.isNotEmpty()) return
@@ -142,8 +259,7 @@ class RenameToolViewModel(
                         browsing = false,
                         path = cur.path + DirCrumb(folder.fid, folder.name),
                         folders = list.sortedWith(compareBy({ !it.isDir }, { it.name })),
-                        // 进目录顺便把剧名默认填成目录名，少打一次字
-                        showName = it.showName.ifBlank { folder.name },
+                        query = "",
                     )
                 }
             }.onFailure { e ->
@@ -164,6 +280,7 @@ class RenameToolViewModel(
                     it.copy(
                         browsing = false,
                         path = cur.path.take(index + 1),
+                        query = "",
                         folders = list.sortedWith(compareBy({ !it.isDir }, { it.name })),
                     )
                 }
@@ -190,7 +307,7 @@ class RenameToolViewModel(
             RenameStep.PREVIEW -> cur.plan != null
             RenameStep.DONE -> cur.result != null
         }
-        if (ok) _state.update { it.copy(step = step) }
+        if (ok) _state.update { it.copy(step = step, query = "") }
     }
 
     fun chooseRule(key: String) = _state.update { it.copy(ruleKey = key) }
@@ -351,6 +468,11 @@ class RenameToolViewModel(
     fun back(): Boolean {
         val cur = _state.value
         return when {
+            // 二级页先退出来，不能一步跳回任务页
+            cur.picking -> {
+                cancelPick()
+                true
+            }
             cur.step == RenameStep.PREVIEW -> {
                 _state.update { it.copy(step = RenameStep.SETUP, plan = null, selected = emptySet()) }
                 true

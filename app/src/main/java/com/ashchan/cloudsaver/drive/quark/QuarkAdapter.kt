@@ -386,6 +386,9 @@ class QuarkAdapter(private var cookie: String = "") : CloudDriveAdapter {
                     isDir = item.get("dir")?.asBoolean ?: false,
                     size = item.get("size")?.asLong ?: 0L,
                     source = FileSource.MINE,
+                    mtime = item.get("updated_at")?.takeIf { it.isJsonPrimitive }?.let {
+                        runCatching { it.asLong }.getOrNull()
+                    }?.let { if (it in 1..99_999_999_999L) it * 1000 else it },
                 )
             }
             val total = data.getAsJsonObject("metadata")?.get("_total")?.asInt ?: 0

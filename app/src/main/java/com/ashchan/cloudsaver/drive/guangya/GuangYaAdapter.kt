@@ -302,6 +302,7 @@ class GuangYaAdapter(private var accessToken: String = "", private var refreshTo
                         size = GuangYaResp.size(item),
                         parentFid = GuangYaResp.parentId(item).takeIf { it != "0" },
                         source = FileSource.SHARE,
+                        mtime = GuangYaResp.mtime(item),
                     )
                 }
                 total = GuangYaResp.total(payload)
@@ -522,6 +523,7 @@ class GuangYaAdapter(private var accessToken: String = "", private var refreshTo
                     name = GuangYaResp.name(item),
                     isDir = GuangYaResp.isDir(item),
                     source = FileSource.SAVED,
+                    mtime = GuangYaResp.mtime(item),
                 )
             }
             if (added == 0) break
