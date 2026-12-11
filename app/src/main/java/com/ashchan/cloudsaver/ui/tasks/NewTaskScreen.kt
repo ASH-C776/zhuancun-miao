@@ -843,12 +843,14 @@ fun NewTaskScreen(
                 exit = shrinkVertically(),
             ) {
                 Column(
-                    Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(top = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(24.dp),
                 ) {
                     // 开始保存：单季只选集数，多季多一个季数；空白 = 从头
                     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        GroupSubLabel("开始保存")
+                        SectionLabel("开始保存")
                         Row(
                             Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
@@ -878,8 +880,8 @@ fun NewTaskScreen(
                     }
 
                     // 排除：点亮即排除，灰 = 保留；下面一个「小于多少 MB 跳过」
-                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        GroupSubLabel("排除")
+                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        SectionLabel("排除")
                         WordChips(
                             words = excludeWords,
                             onToggle = { word ->
@@ -892,7 +894,9 @@ fun NewTaskScreen(
                             onRemove = { word -> excludeWords = excludeWords - word },
                         )
                         Row(
-                            Modifier.fillMaxWidth(),
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(top = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
@@ -1127,11 +1131,12 @@ private const val MB = 1048576L
  */
 private val ROW_HEIGHT = 48.dp
 
-/** 排除词 chips 的高度：比输入框矮一档（40dp），一行能放下 4–5 个词 */
-private val CHIP_HEIGHT = 40.dp
+/** 排除词 chips 的高度：与输入框、季度按钮统一 48dp，圆角统一 12dp */
+private val CHIP_HEIGHT = ROW_HEIGHT
 
 /**
- * 胶囊数字框：72dp × 48dp、全圆角，底色与「季度」选项胶囊一致。
+ * 数字输入框：72dp × 48dp、12dp 圆角、1dp 描边（聚焦 2dp 主色），
+ * 与「任务名称 / 分享链接」同款输入外观，避免和旁边的胶囊按钮混在一起分不清。
  * 只收数字，最多 3 位；0 当作「没填」，提交时统一按 1 处理。
  */
 @Composable
@@ -1150,37 +1155,34 @@ private fun CompactNumberField(
         },
         singleLine = true,
         textStyle = MaterialTheme.typography.bodyLarge.copy(
-            color = if (focused) {
-                MaterialTheme.colorScheme.onPrimaryContainer
-            } else {
-                MaterialTheme.colorScheme.onSurface
-            },
+            color = MaterialTheme.colorScheme.onSurface,
             textAlign = TextAlign.Center,
         ),
         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
         modifier = Modifier
             .width(72.dp)
             .height(ROW_HEIGHT)
-            .clip(RoundedCornerShape(50))
-            .background(
-                if (focused) {
-                    MaterialTheme.colorScheme.primaryContainer
-                } else {
-                    MaterialTheme.colorScheme.surfaceContainerLow
-                }
-            )
             .onFocusChanged { focused = it.isFocused },
         decorationBox = { inner ->
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .border(
+                        width = if (focused) 2.dp else 1.dp,
+                        color = if (focused) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
                 if (value <= 0) {
                     Text(
                         placeholder,
                         style = MaterialTheme.typography.bodyLarge,
-                        color = if (focused) {
-                            MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.55f)
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
                 inner()
@@ -1431,17 +1433,6 @@ private fun SettingRow(
     }
 }
 
-/** 组内的小标题（「开始保存」「排除」），比 SectionLabel 轻一档 */
-@Composable
-private fun GroupSubLabel(text: String) {
-    Text(
-        text = text,
-        style = MaterialTheme.typography.labelMedium,
-        fontWeight = FontWeight.SemiBold,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-}
-
 /**
  * 「更多」折叠区的标题行：与输入框同高 48dp、同圆角 12dp。
  *
@@ -1564,8 +1555,8 @@ private fun WordChip(
 ) {
     Box(
         Modifier
-            .height(CHIP_HEIGHT)
-            .clip(RoundedCornerShape(50))
+            .height(ROW_HEIGHT)
+            .clip(RoundedCornerShape(12.dp))
             .background(
                 if (lit) MaterialTheme.colorScheme.primaryContainer
                 else MaterialTheme.colorScheme.surfaceContainerLow
