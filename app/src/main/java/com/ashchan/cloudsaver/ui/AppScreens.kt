@@ -243,6 +243,7 @@ fun AppRoot(
                             context = appCtx,
                             credentialStore = CredentialStore.get(appCtx),
                             ruleStore = RuleStore(appCtx),
+                            tmdbStore = com.ashchan.cloudsaver.storage.TmdbStore(appCtx),
                         ) as T
                     }
                 }

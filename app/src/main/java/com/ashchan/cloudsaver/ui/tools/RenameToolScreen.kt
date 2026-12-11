@@ -1,12 +1,15 @@
 package com.ashchan.cloudsaver.ui.tools
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -14,6 +17,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -27,8 +31,10 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -55,7 +61,9 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -497,6 +505,7 @@ private fun directionLabel(state: RenameToolViewModel.State): String = when (sta
 
 // ---------------- 第二步：规则与参数 ----------------
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SetupStep(viewModel: RenameToolViewModel, state: RenameToolViewModel.State) {
     Column(Modifier.fillMaxSize()) {
@@ -506,7 +515,117 @@ private fun SetupStep(viewModel: RenameToolViewModel, state: RenameToolViewModel
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp),
         ) {
-            SectionTitle("命名规则")
+            // ---- 剧名 / 片名（可搜 TMDB） ----
+            FormTitle("命名")
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(
+                    value = state.showName,
+                    onValueChange = viewModel::setShowName,
+                    singleLine = true,
+                    shape = RoundedCornerShape(24.dp),
+                    placeholder = { Text("剧名 / 片名") },
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(Modifier.width(10.dp))
+                SquareIconButton(onClick = { viewModel.openTmdb() }) {
+                    Icon(Icons.Filled.Search, contentDescription = "搜索 TMDB", modifier = Modifier.size(22.dp))
+                }
+            }
+            if (state.tmdbId.isNotBlank()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "已匹配：${state.tmdbTitle.ifBlank { "TMDB ${state.tmdbId}" }}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.weight(1f),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    TextButton(onClick = { viewModel.clearTmdb() }) { Text("取消匹配") }
+                }
+                if (state.tmdbEpisodeHint.isNotBlank()) {
+                    Text(
+                        text = state.tmdbEpisodeHint,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            // ---- 保存位置（点一下回目录选择器） ----
+            Spacer(Modifier.height(18.dp))
+            FormTitle("保存位置")
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { viewModel.openPicker() },
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 18.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        Icons.Filled.Home,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(22.dp),
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        text = state.pathText,
+                        style = MaterialTheme.typography.bodyLarge,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        text = "更换",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
+
+            // ---- 季度 ----
+            Spacer(Modifier.height(18.dp))
+            FormTitle("季度")
+            val seasonOptions = if (state.tmdbSeasons.isEmpty()) listOf(1, 2, 3) else state.tmdbSeasons
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                PillChip(
+                    text = "按目录",
+                    selected = state.fixedSeason == null,
+                    onClick = { viewModel.setSeason("自动") },
+                )
+                seasonOptions.forEach { season ->
+                    val key = season.toString()
+                    PillChip(
+                        text = "S%02d".format(season),
+                        selected = state.fixedSeason == season,
+                        onClick = { viewModel.setSeason(key) },
+                    )
+                }
+            }
+            Text(
+                text = "「按目录」= 从文件所在目录名读季号（Season 2 → S02），读不出按 S01",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 8.dp),
+            )
+
+            // ---- 命名规则 ----
+            Spacer(Modifier.height(18.dp))
+            FormTitle("命名规则")
             if (state.rules.isEmpty()) {
                 Text(
                     "还没有启用的命名规则，先去设置里打开或新建一条",
@@ -515,56 +634,27 @@ private fun SetupStep(viewModel: RenameToolViewModel, state: RenameToolViewModel
                     modifier = Modifier.padding(vertical = 8.dp),
                 )
             }
-            state.rules.forEach { rule ->
-                val active = rule.key == state.ruleKey
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { viewModel.chooseRule(rule.key) }
-                        .padding(vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    RadioButton(selected = active, onClick = { viewModel.chooseRule(rule.key) })
-                    Column(Modifier.weight(1f)) {
-                        Text(rule.name, style = MaterialTheme.typography.bodyLarge)
-                        Text(
-                            rule.replace,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(16.dp))
-            SectionTitle("剧名（{TASKNAME}）")
-            OutlinedTextField(
-                value = state.showName,
-                onValueChange = viewModel::setShowName,
-                singleLine = true,
-                placeholder = { Text("例如：庆余年") },
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.fillMaxWidth(),
-            )
-
-            Spacer(Modifier.height(16.dp))
-            SectionTitle("季号（{SXX}）")
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("自动", "1", "2", "3").forEach { option ->
-                    FilterChip(
-                        selected = state.seasonText == option,
-                        onClick = { viewModel.setSeason(option) },
-                        label = { Text(if (option == "自动") "按目录" else "S0$option") },
+            ) {
+                state.rules.forEach { rule ->
+                    PillChip(
+                        text = rule.name,
+                        selected = rule.key == state.ruleKey,
+                        onClick = { viewModel.chooseRule(rule.key) },
                     )
                 }
             }
-            Text(
-                "「按目录」= 从文件所在目录名读季号（Season 2 → S02），读不出按 S01",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 6.dp),
-            )
+            state.rule?.let { rule ->
+                Text(
+                    text = rule.replace,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+            }
             Spacer(Modifier.height(24.dp))
         }
 
@@ -580,8 +670,150 @@ private fun SetupStep(viewModel: RenameToolViewModel, state: RenameToolViewModel
             }
         }
     }
+
+    if (state.showTmdb) {
+        TmdbPickDialog(state = state, viewModel = viewModel)
+    }
 }
 
+/** 表单小节标题：比 SectionTitle 更重，用来跟任务页对齐 */
+@Composable
+private fun FormTitle(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.titleMedium,
+        fontWeight = FontWeight.Bold,
+        modifier = Modifier.padding(top = 6.dp, bottom = 10.dp),
+    )
+}
+
+/** 方角描边图标按钮，跟任务页搜索按钮同样式 */
+@Composable
+private fun SquareIconButton(onClick: () -> Unit, content: @Composable () -> Unit) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier
+            .size(56.dp)
+            .clickable(onClick = onClick),
+    ) {
+        Box(contentAlignment = Alignment.Center) { content() }
+    }
+}
+
+/** 大圆角胶囊选项，选中用 primaryContainer，跟任务页一致 */
+@Composable
+private fun PillChip(text: String, selected: Boolean, onClick: () -> Unit) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = if (selected) MaterialTheme.colorScheme.primaryContainer
+        else MaterialTheme.colorScheme.surfaceContainerHigh,
+        contentColor = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
+        else MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.clickable(onClick = onClick),
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.bodyLarge,
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp),
+        )
+    }
+}
+
+/** TMDB 搜索弹窗：搜剧名 → 挑一条 → 回填官方剧名（和任务页同一个交互） */
+@Composable
+private fun TmdbPickDialog(state: RenameToolViewModel.State, viewModel: RenameToolViewModel) {
+    var query by remember { mutableStateOf(state.showName) }
+    AlertDialog(
+        shape = RoundedCornerShape(24.dp),
+        onDismissRequest = { viewModel.closeTmdb() },
+        title = {
+            Text(
+                "匹配 TMDB",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+            )
+        },
+        text = {
+            Column(Modifier.heightIn(max = 440.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        singleLine = true,
+                        shape = RoundedCornerShape(20.dp),
+                        placeholder = { Text("剧名 / 片名") },
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    SquareIconButton(
+                        onClick = { viewModel.searchTmdb(query) },
+                    ) {
+                        if (state.tmdbSearching) {
+                            CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                        } else {
+                            Icon(Icons.Filled.Search, contentDescription = "搜索", modifier = Modifier.size(22.dp))
+                        }
+                    }
+                }
+                state.tmdbError?.let {
+                    Text(
+                        it,
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(top = 6.dp),
+                    )
+                }
+                state.tmdbResults?.let { list ->
+                    if (list.isEmpty()) {
+                        Text(
+                            "没搜到，换个名字试试",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 8.dp),
+                        )
+                    } else {
+                        LazyColumn(Modifier.weight(1f, fill = false)) {
+                            items(list, key = { it.id }) { item ->
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { viewModel.pickTmdb(item) }
+                                        .padding(vertical = 12.dp),
+                                ) {
+                                    Text(
+                                        item.title(),
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                    Text(
+                                        text = buildString {
+                                            if (item.originalName.isNotBlank() && item.originalName != item.name) {
+                                                append(item.originalName)
+                                            }
+                                            if (item.seasons > 0) {
+                                                if (isNotEmpty()) append(" · ")
+                                                append("${item.seasons} 季")
+                                            }
+                                            if (isNotEmpty()) append(" · ")
+                                            append("TMDB ${item.id}")
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { viewModel.closeTmdb() }) { Text("关闭") } },
+    )
+}
 // ---------------- 第三步：预览 ----------------
 
 @Composable

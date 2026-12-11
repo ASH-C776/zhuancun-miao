@@ -9,11 +9,14 @@ import com.ashchan.cloudsaver.core.model.DriveType
 import com.ashchan.cloudsaver.core.model.NameSort
 import com.ashchan.cloudsaver.core.model.RenameRule
 import com.ashchan.cloudsaver.core.model.RuleMode
+import com.ashchan.cloudsaver.core.tmdb.TmdbClient
+import com.ashchan.cloudsaver.core.tmdb.TmdbSearchItem
 import com.ashchan.cloudsaver.drive.DriveSession
 import com.ashchan.cloudsaver.rename.RenameCore
 import com.ashchan.cloudsaver.storage.CredentialStore
 import com.ashchan.cloudsaver.storage.RenameToolPrefs
 import com.ashchan.cloudsaver.storage.RuleStore
+import com.ashchan.cloudsaver.storage.TmdbStore
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -36,6 +39,7 @@ class RenameToolViewModel(
     private val context: Context,
     private val credentialStore: CredentialStore,
     private val ruleStore: RuleStore,
+    private val tmdbStore: TmdbStore? = null,
 ) : ViewModel() {
 
     data class State(
@@ -51,6 +55,16 @@ class RenameToolViewModel(
         val showName: String = "",
         val fixedSeason: Int? = null,      // null = 按目录名自动识别
         val seasonText: String = "自动",
+
+        // TMDB 匹配：只用来把剧名对齐官方中文名、并拿出这部剧实际有哪些季
+        val tmdbId: String = "",
+        val tmdbTitle: String = "",
+        val tmdbSeasons: List<Int> = emptyList(),
+        val tmdbEpisodeHint: String = "",
+        val showTmdb: Boolean = false,
+        val tmdbSearching: Boolean = false,
+        val tmdbResults: List<TmdbSearchItem>? = null,
+        val tmdbError: String? = null,
 
         val plan: RenameCore.Plan? = null,
         val selected: Set<String> = emptySet(),
@@ -321,6 +335,86 @@ class RenameToolViewModel(
                 else -> it.copy(seasonText = mode, fixedSeason = mode.filter { c -> c.isDigit() }.toIntOrNull() ?: 1)
             }
         }
+    }
+
+    // ---------------- TMDB 匹配 ----------------
+
+    /** 搜索框点了就开弹窗；带着当前剧名直接搜一次，省得再手打 */
+    fun openTmdb() {
+        _state.update { it.copy(showTmdb = true, tmdbError = null) }
+        searchTmdb(_state.value.showName)
+    }
+
+    fun closeTmdb() = _state.update { it.copy(showTmdb = false, tmdbSearching = false) }
+
+    fun searchTmdb(query: String) {
+        val q = query.trim()
+        if (q.isBlank()) {
+            _state.update { it.copy(tmdbError = "先填个剧名再搜", tmdbResults = null) }
+            return
+        }
+        val store = tmdbStore
+        if (store == null) {
+            _state.update { it.copy(tmdbError = "TMDB 不可用") }
+            return
+        }
+        val credential = store.loadCredential()
+        if (credential.isNullOrBlank()) {
+            _state.update { it.copy(tmdbError = "还没配置 TMDB，请先到设置页填写凭证") }
+            return
+        }
+        viewModelScope.launch {
+            _state.update { it.copy(tmdbSearching = true, tmdbError = null) }
+            TmdbClient(credential, store.loadBaseUrl()).searchTv(q)
+                .onSuccess { list ->
+                    _state.update { it.copy(tmdbSearching = false, tmdbResults = list) }
+                }
+                .onFailure { e ->
+                    _state.update {
+                        it.copy(tmdbSearching = false, tmdbResults = null, tmdbError = e.message ?: "搜索失败")
+                    }
+                }
+        }
+    }
+
+    /** 选中一条：剧名换成 TMDB 官方名，再把这部剧的季列表取回来给「季度」用 */
+    fun pickTmdb(item: TmdbSearchItem) {
+        _state.update {
+            it.copy(
+                showName = item.name,
+                tmdbId = item.id.toString(),
+                tmdbTitle = item.title(),
+                showTmdb = false,
+                tmdbError = null,
+            )
+        }
+        val store = tmdbStore ?: return
+        val credential = store.loadCredential() ?: return
+        viewModelScope.launch {
+            val info = TmdbClient(credential, store.loadBaseUrl()).fetchTv(item.id).getOrNull() ?: return@launch
+            val seasons = info.seasons.filter { s -> s.seasonNumber >= 1 }
+                .sortedBy { s -> s.seasonNumber }
+            val count = seasons.firstOrNull { s -> s.seasonNumber == (_state.value.fixedSeason ?: 1) }
+                ?.episodeCount ?: 0
+            _state.update {
+                it.copy(
+                    tmdbSeasons = seasons.map { s -> s.seasonNumber },
+                    tmdbEpisodeHint = if (seasons.isEmpty()) "" else buildString {
+                        append("TMDB：共 ${seasons.size} 季")
+                        if (count > 0) append("，S%02d 共 %d 集".format(_state.value.fixedSeason ?: 1, count))
+                    },
+                    // 只有一季就直接替用户选上，省一次点击
+                    fixedSeason = it.fixedSeason ?: seasons.singleOrNull()?.seasonNumber,
+                    seasonText = it.fixedSeason?.let { f -> f.toString() }
+                        ?: seasons.singleOrNull()?.seasonNumber?.toString()
+                        ?: it.seasonText,
+                )
+            }
+        }
+    }
+
+    fun clearTmdb() = _state.update {
+        it.copy(tmdbId = "", tmdbTitle = "", tmdbSeasons = emptyList(), tmdbEpisodeHint = "", tmdbError = null)
     }
 
     // ---------------- 预览 ----------------
