@@ -36,6 +36,23 @@ object Weekdays {
 
     fun isEveryDay(csv: String): Boolean = parse(csv).size == MAX
 
+    /**
+     * 卡片/徽标用的极短标签：周三、每天、周末、工作日。
+     *
+     * 和 [label] 的差别只在「整周」和「整段」：卡片上不需要「更新」两个字，
+     * 一眼看出哪天就行。空值返回空串，由调用方决定要不要显示占位。
+     */
+    fun shortLabel(csv: String): String {
+        val days = parse(csv)
+        return when {
+            days.isEmpty() -> ""
+            days.size == MAX -> "每天"
+            days == workdays() -> "工作日"
+            days == setOf(6, 7) -> "周末"
+            else -> days.map { nameOf(it) }.joinToString("、")
+        }
+    }
+
     /** 快捷预设：工作日 1-5 */
     fun workdays(): Set<Int> = (1..5).toSortedSet()
 
