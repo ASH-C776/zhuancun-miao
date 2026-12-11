@@ -29,6 +29,9 @@ enum class RenameStep { SELECT, SETUP, PREVIEW, DONE }
 /** 目录路径上的一节（root = 网盘根目录，不可参与改名） */
 data class DirCrumb(val fid: String, val name: String, val isRoot: Boolean = false)
 
+/** 文件页固定用内置的「通用视频命名」这一条：{TASKNAME}.{SXX}E{E}.{EXT} */
+const val MAGIC_RULE_KEY = "\$TV_MAGIC"
+
 /**
  * 「文件」页的状态机：选目录 → 规则与参数 → 预览 → 执行。
  *
@@ -66,6 +69,9 @@ class RenameToolViewModel(
         val tmdbResults: List<TmdbSearchItem>? = null,
         val tmdbError: String? = null,
 
+        /** 「tmdb id」开关：打开后文件名里带「剧名 tmdb-12345」 */
+        val useTmdbId: Boolean = false,
+
         val plan: RenameCore.Plan? = null,
         val selected: Set<String> = emptySet(),
         val planning: Boolean = false,
@@ -97,6 +103,10 @@ class RenameToolViewModel(
             get() = path.joinToString(" / ") { it.name }.ifBlank { "还没有选择目录" }
 
         val rule: RenameRule? get() = rules.firstOrNull { it.key == ruleKey }
+        /** 内置的「通用视频命名」是否可用（文件页只用这一条） */
+        val magicRule: RenameRule? get() = rules.firstOrNull { it.key == MAGIC_RULE_KEY }
+        /** 「tmdb id」只有在通用命名 + 已匹配 TMDB 时可选 */
+        val canUseTmdbId: Boolean get() = magicRule != null && ruleKey == MAGIC_RULE_KEY && tmdbId.isNotBlank()
         val canNext: Boolean get() = hasTarget && !browsing && !picking
         val selectableCount: Int get() = plan?.willRename?.size ?: 0
 
@@ -155,7 +165,8 @@ class RenameToolViewModel(
         _state.update {
             it.copy(
                 rules = rules,
-                ruleKey = rules.firstOrNull()?.key ?: "",
+                ruleKey = rules.firstOrNull { it.key == MAGIC_RULE_KEY }?.key
+                    ?: rules.firstOrNull()?.key ?: "",
                 drives = drives,
                 drive = drives.firstOrNull(),
                 sortMode = prefs.sortMode,
@@ -326,6 +337,16 @@ class RenameToolViewModel(
 
     fun chooseRule(key: String) = _state.update { it.copy(ruleKey = key) }
 
+    /** 「tmdb id」是个开关：只影响文件名里要不要带「剧名 tmdb-12345」 */
+    fun toggleTmdbId() {
+        val cur = _state.value
+        if (!cur.canUseTmdbId) {
+            _state.update { it.copy(error = "先匹配 TMDB，再打开 tmdb id") }
+            return
+        }
+        _state.update { it.copy(useTmdbId = !it.useTmdbId) }
+    }
+
     fun setShowName(text: String) = _state.update { it.copy(showName = text) }
 
     fun setSeason(mode: String) {
@@ -381,7 +402,7 @@ class RenameToolViewModel(
     fun pickTmdb(item: TmdbSearchItem) {
         _state.update {
             it.copy(
-                showName = item.name,
+                showName = item.title(),
                 tmdbId = item.id.toString(),
                 tmdbTitle = item.title(),
                 showTmdb = false,
@@ -414,7 +435,14 @@ class RenameToolViewModel(
     }
 
     fun clearTmdb() = _state.update {
-        it.copy(tmdbId = "", tmdbTitle = "", tmdbSeasons = emptyList(), tmdbEpisodeHint = "", tmdbError = null)
+        it.copy(
+            tmdbId = "",
+            tmdbTitle = "",
+            tmdbSeasons = emptyList(),
+            tmdbEpisodeHint = "",
+            tmdbError = null,
+            useTmdbId = false,
+        )
     }
 
     // ---------------- 预览 ----------------
@@ -422,7 +450,7 @@ class RenameToolViewModel(
     fun buildPlan() {
         val cur = _state.value
         val rule = cur.rule ?: run {
-            _state.update { it.copy(error = "请先选一条命名规则") }
+            _state.update { it.copy(error = "内置的「通用视频命名」规则不可用，请到设置里启用") }
             return
         }
         val dir = cur.currentDir ?: run {
@@ -440,13 +468,19 @@ class RenameToolViewModel(
                 _state.update { it.copy(planning = false, error = "网盘未就绪") }
                 return@launch
             }
+            // 「tmdb id」打开时把 ID 拼进 {TASKNAME}：剧名 tmdb-12345.S01E01.mkv
+            val nameForRule = if (cur.useTmdbId && cur.tmdbId.isNotBlank()) {
+                "${cur.showName.trim()} tmdb-${cur.tmdbId}"
+            } else {
+                cur.showName.trim()
+            }
             runCatching {
                 val core = RenameCore(a, rule)
                 core.plan(
                     rootFid = dir.fid,
                     // 路径上除根之外的名字都带上，季号才能从「Season 3」这类目录名读出来
                     rootDirNames = cur.path.drop(1).map { it.name },
-                    showName = cur.showName.trim(),
+                    showName = nameForRule,
                     seasonOverride = cur.fixedSeason,
                     onPhase = { p -> _state.update { it.copy(phase = p) } },
                 )

@@ -3,8 +3,10 @@ package com.ashchan.cloudsaver.ui.tools
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -66,6 +68,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -518,17 +523,20 @@ private fun SetupStep(viewModel: RenameToolViewModel, state: RenameToolViewModel
             // ---- 剧名 / 片名（可搜 TMDB） ----
             FormTitle("命名")
             Row(verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(
+                CompactField(
                     value = state.showName,
                     onValueChange = viewModel::setShowName,
-                    singleLine = true,
-                    shape = RoundedCornerShape(24.dp),
-                    placeholder = { Text("剧名 / 片名") },
+                    placeholder = "剧名 / 片名",
                     modifier = Modifier.weight(1f),
                 )
-                Spacer(Modifier.width(10.dp))
+                Spacer(Modifier.width(8.dp))
                 SquareIconButton(onClick = { viewModel.openTmdb() }) {
-                    Icon(Icons.Filled.Search, contentDescription = "搜索 TMDB", modifier = Modifier.size(22.dp))
+                    Icon(
+                        Icons.Filled.Search,
+                        contentDescription = "搜索 TMDB",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp),
+                    )
                 }
             }
             if (state.tmdbId.isNotBlank()) {
@@ -558,43 +566,41 @@ private fun SetupStep(viewModel: RenameToolViewModel, state: RenameToolViewModel
             }
 
             // ---- 保存位置（点一下回目录选择器） ----
-            Spacer(Modifier.height(18.dp))
+            Spacer(Modifier.height(24.dp))
             FormTitle("保存位置")
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .height(48.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(MaterialTheme.colorScheme.surfaceContainerLow)
                     .clickable { viewModel.openPicker() },
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 18.dp),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(
                         Icons.Filled.Home,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(22.dp),
+                        modifier = Modifier.size(20.dp),
                     )
-                    Spacer(Modifier.width(10.dp))
+                    Spacer(Modifier.width(12.dp))
                     Text(
                         text = state.pathText,
                         style = MaterialTheme.typography.bodyLarge,
-                        maxLines = 2,
+                        maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
-                    )
-                    Text(
-                        text = "更换",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary,
                     )
                 }
             }
 
             // ---- 季度 ----
-            Spacer(Modifier.height(18.dp))
+            Spacer(Modifier.height(24.dp))
             FormTitle("季度")
             val seasonOptions = if (state.tmdbSeasons.isEmpty()) listOf(1, 2, 3) else state.tmdbSeasons
             FlowRow(
@@ -623,38 +629,40 @@ private fun SetupStep(viewModel: RenameToolViewModel, state: RenameToolViewModel
                 modifier = Modifier.padding(top = 8.dp),
             )
 
-            // ---- 命名规则 ----
-            Spacer(Modifier.height(18.dp))
+            // ---- 命名规则：只有「通用命名 / tmdb id」两项，跟任务页一致 ----
+            Spacer(Modifier.height(24.dp))
             FormTitle("命名规则")
-            if (state.rules.isEmpty()) {
-                Text(
-                    "还没有启用的命名规则，先去设置里打开或新建一条",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(vertical = 8.dp),
-                )
-            }
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+            Row(
                 modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                state.rules.forEach { rule ->
-                    PillChip(
-                        text = rule.name,
-                        selected = rule.key == state.ruleKey,
-                        onClick = { viewModel.chooseRule(rule.key) },
-                    )
-                }
-            }
-            state.rule?.let { rule ->
-                Text(
-                    text = rule.replace,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 8.dp),
+                PillChip(
+                    text = "通用命名",
+                    selected = state.ruleKey == MAGIC_RULE_KEY,
+                    modifier = Modifier.weight(1f),
+                    enabled = state.magicRule != null,
+                    onClick = { viewModel.chooseRule(MAGIC_RULE_KEY) },
+                )
+                PillChip(
+                    text = "tmdb id",
+                    selected = state.useTmdbId,
+                    modifier = Modifier.weight(1f),
+                    enabled = state.canUseTmdbId,
+                    onClick = { viewModel.toggleTmdbId() },
                 )
             }
+            Text(
+                text = when {
+                    state.magicRule == null -> "内置的「通用视频命名」规则不可用，请到设置里启用"
+                    state.useTmdbId -> "${state.showName.ifBlank { "剧名" }} tmdb-${state.tmdbId}.S01E01.扩展名"
+                    state.tmdbId.isBlank() -> "剧名.S01E01.扩展名（匹配 TMDB 后可开 tmdb id）"
+                    state.canUseTmdbId -> "剧名.S01E01.扩展名"
+                    else -> ""
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 8.dp),
+            )
             Spacer(Modifier.height(24.dp))
         }
 
@@ -676,48 +684,118 @@ private fun SetupStep(viewModel: RenameToolViewModel, state: RenameToolViewModel
     }
 }
 
-/** 表单小节标题：比 SectionTitle 更重，用来跟任务页对齐 */
+/** 表单小节标题：与任务页 SectionLabel 同款（labelLarge / SemiBold） */
 @Composable
 private fun FormTitle(text: String) {
     Text(
         text = text,
-        style = MaterialTheme.typography.titleMedium,
-        fontWeight = FontWeight.Bold,
-        modifier = Modifier.padding(top = 6.dp, bottom = 10.dp),
+        style = MaterialTheme.typography.labelLarge,
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.onSurface,
+        modifier = Modifier.padding(bottom = 6.dp),
     )
 }
 
-/** 方角描边图标按钮，跟任务页搜索按钮同样式 */
+/**
+ * 紧凑输入框：48dp 高、12dp 圆角、1dp 描边，文字垂直居中。
+ * 与任务页的 CompactStringField 同一套尺寸，避免 OutlinedTextField 的最小高度把字裁掉。
+ */
+@Composable
+private fun CompactField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    modifier: Modifier = Modifier,
+) {
+    var focused by remember { mutableStateOf(false) }
+    BasicTextField(
+        value = value,
+        onValueChange = onValueChange,
+        singleLine = true,
+        textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
+        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+        modifier = modifier
+            .height(48.dp)
+            .onFocusChanged { focused = it.isFocused },
+        decorationBox = { inner ->
+            Row(
+                Modifier
+                    .fillMaxSize()
+                    .border(
+                        width = if (focused) 2.dp else 1.dp,
+                        color = if (focused) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                    )
+                    .padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(Modifier.weight(1f)) {
+                    if (value.isEmpty()) {
+                        Text(
+                            placeholder,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                        )
+                    }
+                    inner()
+                }
+            }
+        },
+    )
+}
+
+/** 48dp 方形描边按钮，与任务页搜索/加号按钮同尺寸同圆角 */
 @Composable
 private fun SquareIconButton(onClick: () -> Unit, content: @Composable () -> Unit) {
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surface,
+    OutlinedButton(
+        onClick = onClick,
+        modifier = Modifier.size(48.dp),
+        shape = RoundedCornerShape(12.dp),
+        contentPadding = PaddingValues(0.dp),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier
-            .size(56.dp)
-            .clickable(onClick = onClick),
     ) {
-        Box(contentAlignment = Alignment.Center) { content() }
+        content()
     }
 }
 
-/** 大圆角胶囊选项，选中用 primaryContainer，跟任务页一致 */
+/** 选项胶囊：48dp 高、12dp 圆角、labelMedium，与任务页 SmallChoice 完全同款 */
 @Composable
-private fun PillChip(text: String, selected: Boolean, onClick: () -> Unit) {
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = if (selected) MaterialTheme.colorScheme.primaryContainer
-        else MaterialTheme.colorScheme.surfaceContainerHigh,
-        contentColor = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
-        else MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.clickable(onClick = onClick),
+private fun PillChip(
+    text: String,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier = modifier
+            .height(48.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(
+                when {
+                    !enabled -> MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.5f)
+                    selected -> MaterialTheme.colorScheme.primaryContainer
+                    else -> MaterialTheme.colorScheme.surfaceContainerLow
+                },
+            )
+            .clickable(enabled = enabled, onClick = onClick),
+        contentAlignment = Alignment.Center,
     ) {
         Text(
             text = text,
-            style = MaterialTheme.typography.bodyLarge,
+            style = MaterialTheme.typography.labelMedium,
+            color = when {
+                !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                selected -> MaterialTheme.colorScheme.onPrimaryContainer
+                else -> MaterialTheme.colorScheme.onSurfaceVariant
+            },
             maxLines = 1,
-            modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp),
+            modifier = Modifier.padding(horizontal = 14.dp),
         )
     }
 }
