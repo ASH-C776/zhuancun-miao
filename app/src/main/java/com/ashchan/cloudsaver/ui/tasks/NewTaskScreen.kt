@@ -84,10 +84,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.res.painterResource
 import com.ashchan.cloudsaver.R
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
@@ -95,6 +98,7 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -105,6 +109,7 @@ import com.ashchan.cloudsaver.core.tmdb.TmdbSearchItem
 import com.ashchan.cloudsaver.data.TaskDraftParser
 import com.ashchan.cloudsaver.data.Weekdays
 import com.ashchan.cloudsaver.data.db.TaskEntity
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
@@ -983,13 +988,28 @@ fun NewTaskScreen(
             title = { Text("输入季数", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold) },
             text = {
                 Column {
+                    // 弹窗一出来就抢焦点，数字键盘自动弹起，不用再点一下输入框
+                    val seasonFocus = remember { FocusRequester() }
+                    LaunchedEffect(Unit) {
+                        delay(180)
+                        seasonFocus.requestFocus()
+                    }
                     OutlinedTextField(
                         value = seasonInput,
                         onValueChange = { seasonInput = it.filter { c -> c.isDigit() } },
                         placeholder = { Text("季号，如 1") },
                         singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier.fillMaxWidth(),
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Number,
+                            imeAction = ImeAction.Done,
+                        ),
+                        keyboardActions = KeyboardActions(onDone = {
+                            seasonInput.toIntOrNull()?.takeIf { it in 0..99 }?.let { seasonNo = it }
+                            showCustomSeason = false
+                        }),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRequester(seasonFocus),
                     )
                     // 0 是真季（TMDB Season 0 = 特别篇），跟「平铺」不是一回事，这里必须写清
                     Text(
