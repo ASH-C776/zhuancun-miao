@@ -1,19 +1,26 @@
 package com.ashchan.cloudsaver.ui.tasks
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -72,6 +79,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.res.painterResource
@@ -92,6 +100,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.ashchan.cloudsaver.core.model.DriveFile
 import com.ashchan.cloudsaver.core.model.DriveType
+import com.ashchan.cloudsaver.core.model.VideoTypes
 import com.ashchan.cloudsaver.core.tmdb.TmdbSearchItem
 import com.ashchan.cloudsaver.data.TaskDraftParser
 import com.ashchan.cloudsaver.data.Weekdays
@@ -164,6 +173,19 @@ fun NewTaskScreen(
         mutableStateOf((stash?.saveStartEpisode ?: editingTask?.saveStartEpisode ?: 1).takeIf { it > 1 } ?: 0)
     }
     var folderWithTmdbId by remember { mutableStateOf(stash?.folderWithTmdbId ?: editingTask?.folderWithTmdbId ?: false) }
+    // 排除：关键词（点亮 = 排除）+ 小于多少 MB 跳过（0 = 关）
+    var excludeWords by remember {
+        mutableStateOf(
+            TaskEntity.parseWords(
+                stash?.excludeWords ?: editingTask?.excludeWords ?: TaskEntity.DEFAULT_EXCLUDE_WORDS
+            )
+        )
+    }
+    var minMb by remember {
+        mutableStateOf(((stash?.minBytes ?: editingTask?.minBytes ?: 0L) / MB).toInt())
+    }
+    // 「更多」默认收起：开始保存与排除都不常用
+    var showMore by remember { mutableStateOf(false) }
     var ruleKey by remember { mutableStateOf(stash?.ruleKey ?: editingTask?.ruleKey ?: "") }
     var tmdbId by remember { mutableStateOf(stash?.tmdbId ?: editingTask?.tmdbId?.toString() ?: "") }
     var tmdbTitle by remember { mutableStateOf(stash?.tmdbTitle ?: "") }
@@ -195,7 +217,7 @@ fun NewTaskScreen(
     }
 
     // 新建任务页的表单随改随存一份快照（离开页面时组合被销毁，切 tab 回来靠它回填）
-    LaunchedEffect(editing, name, slots.map { it.text }, drive, saveFid, savePathLabel, seasonNo, saveStartSeason, saveStartEpisode, folderWithTmdbId, ruleKey, tmdbId, tmdbTitle, weekdays, weekdaysManual, updateModeAuto) {
+    LaunchedEffect(editing, name, slots.map { it.text }, drive, saveFid, savePathLabel, seasonNo, saveStartSeason, saveStartEpisode, folderWithTmdbId, ruleKey, tmdbId, tmdbTitle, weekdays, weekdaysManual, updateModeAuto, excludeWords, minMb) {
         if (editing) return@LaunchedEffect
         viewModel.stashDraftForm(
             TasksViewModel.DraftForm(
@@ -214,6 +236,8 @@ fun NewTaskScreen(
                 weekdays = Weekdays.format(weekdays),
                 weekdaysManual = weekdaysManual,
                 updateModeAuto = updateModeAuto,
+                excludeWords = TaskEntity.formatWords(excludeWords),
+                minBytes = minMb.toLong() * MB,
             )
         )
     }
@@ -222,6 +246,8 @@ fun NewTaskScreen(
     var showTmdbSearch by remember { mutableStateOf(false) }
     var showTmdbHint by remember { mutableStateOf(false) }
     var showCustomSeason by remember { mutableStateOf(false) }
+    var showWordInput by remember { mutableStateOf(false) }
+    var wordInput by remember { mutableStateOf("") }
     var seasonInput by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
 
@@ -336,6 +362,8 @@ fun NewTaskScreen(
                         saveStartEpisode = saveStartEpisode,
                         folderWithTmdbId = effectiveFolder,
                         driveOverride = drive,
+                        excludeWords = TaskEntity.formatWords(excludeWords),
+                        minBytes = minMb.toLong() * MB,
                     )
 
                     editing -> viewModel.saveEdit(
@@ -353,6 +381,8 @@ fun NewTaskScreen(
                         folderWithTmdbId = effectiveFolder,
                         driveOverride = drive,
                         updateModeAuto = updateModeAuto,
+                        excludeWords = TaskEntity.formatWords(excludeWords),
+                        minBytes = minMb.toLong() * MB,
                     )
 
                     else -> viewModel.createTask(
@@ -370,6 +400,8 @@ fun NewTaskScreen(
                         folderWithTmdbId = effectiveFolder,
                         driveOverride = drive,
                         updateModeAuto = updateModeAuto,
+                        excludeWords = TaskEntity.formatWords(excludeWords),
+                        minBytes = minMb.toLong() * MB,
                     )
                 }
                 if (mode == SubmitMode.SAVE) {
@@ -729,39 +761,6 @@ fun NewTaskScreen(
             )
             }
 
-            // 开始保存：单季只选集数，多季多一个季数；空白 = 从头
-            FormGroup {
-            SectionLabel("开始保存", Modifier.padding(bottom = 4.dp))
-            Row(
-                Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                if (seasonNo == TaskEntity.SEASON_MULTI) {
-                    Text("从第", style = MaterialTheme.typography.bodyMedium)
-                    CompactNumberField(
-                        value = saveStartSeason,
-                        onValueChange = { saveStartSeason = it },
-                    )
-                    Text("季", style = MaterialTheme.typography.bodyMedium)
-                } else {
-                    Text("从第", style = MaterialTheme.typography.bodyMedium)
-                }
-                CompactNumberField(
-                    value = saveStartEpisode,
-                    onValueChange = { saveStartEpisode = it },
-                )
-                Text("集起", style = MaterialTheme.typography.bodyMedium)
-            }
-            FieldHint(
-                if (seasonNo == TaskEntity.SEASON_MULTI) {
-                    "留空从第 1 季第 1 集开始"
-                } else {
-                    "留空从第 1 集开始"
-                }
-            )
-            }
-
             // 更新日：七个排一排；绑了 TMDB 可以一键重算
             FormGroup {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -822,6 +821,87 @@ fun NewTaskScreen(
                     }
                 }
             }
+            }
+            }
+
+            // 更多：默认收起。只放不常用的两项——开始保存的起点、排除规则。
+            // 摘要只在「非默认」时拼接片段；全默认就只写「更多」，不出现「已改 0 项」这种废话。
+            FormGroup {
+            MoreHeader(
+                expanded = showMore,
+                summary = moreSummary(excludeWords, minMb, seasonNo, saveStartSeason, saveStartEpisode),
+                onClick = { showMore = !showMore },
+            )
+            AnimatedVisibility(
+                visible = showMore,
+                enter = expandVertically(),
+                exit = shrinkVertically(),
+            ) {
+                Column(
+                    Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    // 开始保存：单季只选集数，多季多一个季数；空白 = 从头
+                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        GroupSubLabel("开始保存")
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text("从第", style = MaterialTheme.typography.bodyMedium)
+                            if (seasonNo == TaskEntity.SEASON_MULTI) {
+                                CompactNumberField(
+                                    value = saveStartSeason,
+                                    onValueChange = { saveStartSeason = it },
+                                )
+                                Text("季", style = MaterialTheme.typography.bodyMedium)
+                            }
+                            CompactNumberField(
+                                value = saveStartEpisode,
+                                onValueChange = { saveStartEpisode = it },
+                            )
+                            Text("集起", style = MaterialTheme.typography.bodyMedium)
+                        }
+                        FieldHint(
+                            if (seasonNo == TaskEntity.SEASON_MULTI) {
+                                "留空从第 1 季第 1 集开始"
+                            } else {
+                                "留空从第 1 集开始"
+                            }
+                        )
+                    }
+
+                    // 排除：点亮即排除，灰 = 保留；下面一个「小于多少 MB 跳过」
+                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        GroupSubLabel("排除")
+                        WordChips(
+                            words = excludeWords,
+                            onToggle = { word ->
+                                excludeWords = if (word in excludeWords) excludeWords - word else excludeWords + word
+                            },
+                            onAdd = {
+                                wordInput = ""
+                                showWordInput = true
+                            },
+                            onRemove = { word -> excludeWords = excludeWords - word },
+                        )
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text("小于", style = MaterialTheme.typography.bodyMedium)
+                            CompactNumberField(
+                                value = minMb,
+                                onValueChange = { minMb = it },
+                                placeholder = "0",
+                            )
+                            Text("MB 跳过", style = MaterialTheme.typography.bodyMedium)
+                        }
+                        FieldHint("0 = 关闭；短剧单集常只有 30–100MB，别一上来就填 200")
+                    }
+                }
             }
             }
 
@@ -900,20 +980,20 @@ fun NewTaskScreen(
         AlertDialog(
             shape = RoundedCornerShape(24.dp),
             onDismissRequest = { showCustomSeason = false },
-            title = { Text("季度", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold) },
+            title = { Text("输入季数", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold) },
             text = {
                 Column {
                     OutlinedTextField(
                         value = seasonInput,
                         onValueChange = { seasonInput = it.filter { c -> c.isDigit() } },
-                        placeholder = { Text("季度数") },
+                        placeholder = { Text("季号，如 1") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         modifier = Modifier.fillMaxWidth(),
                     )
                     // 0 是真季（TMDB Season 0 = 特别篇），跟「平铺」不是一回事，这里必须写清
                     Text(
-                        "0 = 特别版（Season 0）；填 1、2 也行；不选季度请用「平铺」",
+                        "0 = 特别版（Season 0）；不想建季目录请选「平铺」",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(top = 8.dp),
@@ -928,6 +1008,44 @@ fun NewTaskScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showCustomSeason = false }) { Text("取消") }
+            },
+        )
+    }
+
+    // 自定义排除词：只有词表里没有的词才需要手动加（长按 chip 可删）
+    if (showWordInput) {
+        AlertDialog(
+            shape = RoundedCornerShape(24.dp),
+            onDismissRequest = { showWordInput = false },
+            title = { Text("添加排除词", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold) },
+            text = {
+                Column {
+                    OutlinedTextField(
+                        value = wordInput,
+                        onValueChange = { wordInput = it },
+                        placeholder = { Text("文件名里包含这个词就不转存") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text(
+                        "不区分大小写；加完默认就是点亮状态。长按词可以删掉自定义词。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val word = wordInput.trim()
+                        if (word.isNotEmpty() && word !in excludeWords) excludeWords = excludeWords + word
+                        showWordInput = false
+                    },
+                ) { Text("添加") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showWordInput = false }) { Text("取消") }
             },
         )
     }
@@ -977,6 +1095,9 @@ private enum class SubmitMode { SAVE, RUN }
 /** 一个任务最多几个分享链接（用户口径：5 个以内，硬限制） */
 private const val MAX_SOURCES = 5
 
+/** 1 MB 的字节数：小文件阈值在界面上按 MB 填，落库按字节存 */
+private const val MB = 1048576L
+
 /**
  * 输入框与右侧方块按钮的统一高度。
  *
@@ -986,6 +1107,9 @@ private const val MAX_SOURCES = 5
  */
 private val ROW_HEIGHT = 48.dp
 
+/** 排除词 chips 的高度：比输入框矮一档（40dp），一行能放下 4–5 个词 */
+private val CHIP_HEIGHT = 40.dp
+
 /**
  * 胶囊数字框：72dp × 48dp、全圆角，底色与「季度」选项胶囊一致。
  * 只收数字，最多 3 位；0 当作「没填」，提交时统一按 1 处理。
@@ -994,6 +1118,8 @@ private val ROW_HEIGHT = 48.dp
 private fun CompactNumberField(
     value: Int,
     onValueChange: (Int) -> Unit,
+    /** 空值时显示的灰字：集/季用 1，阈值（MB）用 0 */
+    placeholder: String = "1",
 ) {
     var focused by remember { mutableStateOf(false) }
     BasicTextField(
@@ -1028,7 +1154,7 @@ private fun CompactNumberField(
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 if (value <= 0) {
                     Text(
-                        "1",
+                        placeholder,
                         style = MaterialTheme.typography.bodyLarge,
                         color = if (focused) {
                             MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.55f)
@@ -1282,6 +1408,162 @@ private fun SettingRow(
                 overflow = TextOverflow.Ellipsis,
             )
         }
+    }
+}
+
+/** 组内的小标题（「开始保存」「排除」），比 SectionLabel 轻一档 */
+@Composable
+private fun GroupSubLabel(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelMedium,
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+/**
+ * 「更多」折叠区的标题行：与输入框同高 48dp、同圆角 12dp。
+ *
+ * 收起时右侧箭头朝下，展开时旋转 90°；摘要只写「非默认」的项，
+ * 全默认时保持一行干净的「更多」。
+ */
+@Composable
+private fun MoreHeader(
+    expanded: Boolean,
+    summary: String,
+    onClick: () -> Unit,
+) {
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(ROW_HEIGHT)
+            .clip(RoundedCornerShape(12.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+            .clickableRow(onClick = onClick)
+    ) {
+        Row(
+            Modifier
+                .fillMaxSize()
+                .padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                "更多",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+            )
+            if (summary.isNotBlank()) {
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    summary,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            } else {
+                Spacer(Modifier.weight(1f))
+            }
+            Icon(
+                Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = if (expanded) "收起更多" else "展开更多",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier
+                    .size(20.dp)
+                    .rotate(if (expanded) 90f else 0f),
+            )
+        }
+    }
+}
+
+/** 收起态摘要：只列「和默认不一样」的项 */
+private fun moreSummary(
+    words: List<String>,
+    minMb: Int,
+    seasonNo: Int,
+    startSeason: Int,
+    startEpisode: Int,
+): String {
+    val parts = mutableListOf<String>()
+    // 用集合序比较：用户「先灭再点亮」同名词时顺序会变，但状态其实没变
+    if (words.sorted() != VideoTypes.DEFAULT_EXCLUDE_WORDS.sorted()) parts += "排除 ${words.size} 词"
+    if (minMb > 0) parts += "小于 ${minMb}MB 跳过"
+    if (startSeason > 0 || startEpisode > 0) {
+        parts += if (seasonNo == TaskEntity.SEASON_MULTI) {
+            "从 S${startSeason.coerceAtLeast(1)}E${startEpisode.coerceAtLeast(1)}"
+        } else {
+            "从第 ${startEpisode.coerceAtLeast(1)} 集"
+        }
+    }
+    return parts.joinToString(" · ")
+}
+
+/**
+ * 排除词 chips：点亮 = 排除，灰 = 保留。
+ *
+ * 内置词（[VideoTypes.KNOWN_EXCLUDE_WORDS]）不能删，只能点亮/熄灭；
+ * 自定义词长按即删。高度 40dp、圆角全圆，行内自动换行。
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun WordChips(
+    words: List<String>,
+    onToggle: (String) -> Unit,
+    onAdd: () -> Unit,
+    onRemove: (String) -> Unit,
+) {
+    val known = VideoTypes.KNOWN_EXCLUDE_WORDS
+    val all = known + words.filter { it !in known }
+    FlowRow(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        all.forEach { word ->
+            WordChip(
+                text = word,
+                lit = word in words,
+                onClick = { onToggle(word) },
+                onLongClick = { if (word !in known) onRemove(word) },
+            )
+        }
+        WordChip(text = "＋", lit = false, onClick = onAdd, onLongClick = {}, horizontalPadding = 16.dp)
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun WordChip(
+    text: String,
+    lit: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    horizontalPadding: androidx.compose.ui.unit.Dp = 14.dp,
+) {
+    Box(
+        Modifier
+            .height(CHIP_HEIGHT)
+            .clip(RoundedCornerShape(50))
+            .background(
+                if (lit) MaterialTheme.colorScheme.primaryContainer
+                else MaterialTheme.colorScheme.surfaceContainerLow
+            )
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .padding(horizontal = horizontalPadding),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text,
+            style = MaterialTheme.typography.labelMedium,
+            color = if (lit) {
+                MaterialTheme.colorScheme.onPrimaryContainer
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
+            maxLines = 1,
+        )
     }
 }
 

@@ -13,7 +13,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
  */
 @Database(
     entities = [TaskEntity::class, SnapshotEntity::class, RunRecordEntity::class, TaskSourceEntity::class],
-    version = 17,
+    version = 18,
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -269,6 +269,22 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v18：任务的排除设置（关键词 / 小文件阈值）。
+         *
+         * 老任务默认 `预告,花絮,sample,trailer` + 阈值 0（关）。
+         * 相对老行为唯一的差别是「彩蛋 / 幕后」不再默认排除——它们改为默认灰、用户点亮才排。
+         */
+        val MIGRATION_17_18 = object : Migration(17, 18) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE tasks ADD COLUMN excludeWords TEXT NOT NULL DEFAULT '" +
+                        TaskEntity.DEFAULT_EXCLUDE_WORDS + "'"
+                )
+                db.execSQL("ALTER TABLE tasks ADD COLUMN minBytes INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         /** 全部迁移，按版本顺序排列（单测会校验 1→16 不能断档） */
         val MIGRATIONS: List<Migration> = listOf(
             MIGRATION_1_2,
@@ -287,10 +303,11 @@ abstract class AppDatabase : RoomDatabase() {
             MIGRATION_14_15,
             MIGRATION_15_16,
             MIGRATION_16_17,
+            MIGRATION_17_18,
         )
 
         /** 当前 schema 版本，供单测比对（版本号在 [Database] 注解上，改这里只是镜像） */
-        const val SCHEMA_VERSION: Int = 17
+        const val SCHEMA_VERSION: Int = 18
 
         fun get(context: Context): AppDatabase =
             instance ?: synchronized(this) {
