@@ -75,6 +75,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ashchan.cloudsaver.rename.RenameCore
 import com.ashchan.cloudsaver.storage.RenameToolPrefs
@@ -602,28 +603,35 @@ private fun SetupStep(viewModel: RenameToolViewModel, state: RenameToolViewModel
             // ---- 季度 ----
             Spacer(Modifier.height(24.dp))
             FormTitle("季度")
-            val seasonOptions = if (state.tmdbSeasons.isEmpty()) listOf(1, 2, 3) else state.tmdbSeasons
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+            Row(
                 modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 PillChip(
-                    text = "按目录",
-                    selected = state.fixedSeason == null,
-                    onClick = { viewModel.setSeason("自动") },
+                    text = "平铺",
+                    selected = state.seasonMode == SeasonMode.FLAT,
+                    modifier = Modifier.weight(1f),
+                    onClick = { viewModel.setSeasonMode(SeasonMode.FLAT) },
                 )
-                seasonOptions.forEach { season ->
-                    val key = season.toString()
-                    PillChip(
-                        text = "S%02d".format(season),
-                        selected = state.fixedSeason == season,
-                        onClick = { viewModel.setSeason(key) },
-                    )
-                }
+                PillChip(
+                    text = if (state.seasonMode == SeasonMode.SINGLE) "第 %d 季".format(state.seasonNumber) else "输入季数",
+                    selected = state.seasonMode == SeasonMode.SINGLE,
+                    modifier = Modifier.weight(1f),
+                    onClick = { viewModel.setSeasonMode(SeasonMode.SINGLE) },
+                )
+                PillChip(
+                    text = "多季",
+                    selected = state.seasonMode == SeasonMode.MULTI,
+                    modifier = Modifier.weight(1f),
+                    onClick = { viewModel.setSeasonMode(SeasonMode.MULTI) },
+                )
             }
             Text(
-                text = "「按目录」= 从文件所在目录名读季号（Season 2 → S02），读不出按 S01",
+                text = when (state.seasonMode) {
+                    SeasonMode.FLAT -> "平铺 = 文件直接在「剧名 (年份)」里，季号固定 S01"
+                    SeasonMode.SINGLE -> "文件按 S%02d 排，多个季度请用「多季」".format(state.seasonNumber)
+                    SeasonMode.MULTI -> "多季 = 每个 Season N 子文件夹单独识别季号（Season 2 → S02）"
+                },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 8.dp),
@@ -654,9 +662,9 @@ private fun SetupStep(viewModel: RenameToolViewModel, state: RenameToolViewModel
             Text(
                 text = when {
                     state.magicRule == null -> "内置的「通用视频命名」规则不可用，请到设置里启用"
-                    state.useTmdbId -> "${state.showName.ifBlank { "剧名" }} tmdb-${state.tmdbId}.S01E01.扩展名"
-                    state.tmdbId.isBlank() -> "剧名.S01E01.扩展名（匹配 TMDB 后可开 tmdb id）"
-                    state.canUseTmdbId -> "剧名.S01E01.扩展名"
+                    state.useTmdbId -> "文件夹：${state.folderTargetName}／文件：${state.showName.ifBlank { "剧名" }}.S01E01.扩展名"
+                    state.tmdbId.isBlank() -> "剧名 (年份).S01E01.扩展名（匹配 TMDB 后可开 tmdb id）"
+                    state.canUseTmdbId -> "剧名 (年份).S01E01.扩展名；tmdb id 只加在文件夹名上"
                     else -> ""
                 },
                 style = MaterialTheme.typography.bodySmall,
@@ -681,6 +689,61 @@ private fun SetupStep(viewModel: RenameToolViewModel, state: RenameToolViewModel
 
     if (state.showTmdb) {
         TmdbPickDialog(state = state, viewModel = viewModel)
+    }
+
+    if (state.showSeasonInput) {
+        SeasonInputDialog(
+            value = state.seasonInput,
+            hint = if (state.tmdbSeasons.isEmpty()) "" else "TMDB 这部剧有：${state.tmdbSeasons.joinToString("、") { s -> "S%02d".format(s) }}",
+            onValueChange = viewModel::setSeasonInput,
+            onDismiss = viewModel::dismissSeasonInput,
+            onConfirm = viewModel::confirmSeasonInput,
+        )
+    }
+}
+
+/** 输入季数：只允许 1 以上的整数，顺便提示 TMDB 里这部剧实际有哪些季 */
+@Composable
+private fun SeasonInputDialog(
+    value: String,
+    hint: String,
+    onValueChange: (String) -> Unit,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(shape = RoundedCornerShape(16.dp), tonalElevation = 3.dp) {
+            Column(Modifier.padding(20.dp)) {
+                Text("输入季数", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "填数字，比如 2 就全部写成 S02",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(14.dp))
+                CompactField(
+                    value = value,
+                    onValueChange = onValueChange,
+                    placeholder = "季数",
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (hint.isNotBlank()) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = hint,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Spacer(Modifier.height(18.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TextButton(onClick = onDismiss) { Text("取消") }
+                    Spacer(Modifier.width(8.dp))
+                    TextButton(onClick = onConfirm) { Text("确定") }
+                }
+            }
+        }
     }
 }
 
@@ -903,6 +966,44 @@ private fun PreviewStep(viewModel: RenameToolViewModel, state: RenameToolViewMod
             return@Column
         }
         SummaryRow(plan)
+        plan.folderRename?.let { folder ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    Icons.Filled.Home,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        "文件夹",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        text = if (folder.status == RenameCore.PlanStatus.WILL_RENAME) {
+                            "${folder.oldName} → ${folder.newName}"
+                        } else {
+                            "${folder.oldName}（${folder.note ?: "不变"}）"
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (folder.status == RenameCore.PlanStatus.WILL_RENAME) {
+                            MaterialTheme.colorScheme.onSurface
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
         ListToolbar(state, viewModel)
@@ -974,7 +1075,8 @@ private fun PreviewStep(viewModel: RenameToolViewModel, state: RenameToolViewMod
             Spacer(Modifier.weight(1f))
             Button(
                 onClick = { viewModel.execute() },
-                enabled = !state.executing && state.selected.isNotEmpty(),
+                enabled = !state.executing && (state.selected.isNotEmpty() ||
+                    plan.folderRename?.status == RenameCore.PlanStatus.WILL_RENAME),
             ) {
                 if (state.executing) {
                     CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)

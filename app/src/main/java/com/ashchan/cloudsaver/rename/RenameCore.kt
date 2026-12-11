@@ -66,12 +66,23 @@ class RenameCore(
         val entries: List<PlannedFile>,
         val skippedNoEpisode: Int,
         val skippedNoRuleMatch: Int,
+        /** 选中的那个文件夹本身要不要改名（剧名 (年份) [tmdb-123]） */
+        val folderRename: PlannedFolder? = null,
     ) {
         val willRename: List<PlannedFile>
             get() = entries.filter { it.status == PlanStatus.WILL_RENAME && it.newName != null }
 
         fun count(status: PlanStatus): Int = entries.count { it.status == status }
     }
+
+    /** 文件夹改名：只改选中目录自身，不动层级 */
+    data class PlannedFolder(
+        val fid: String,
+        val oldName: String,
+        val newName: String,
+        val status: PlanStatus,
+        val note: String? = null,
+    )
 
     data class RenamedItem(val fid: String, val oldName: String, val newName: String)
 
@@ -100,6 +111,8 @@ class RenameCore(
      * @param rootDirNames 起始目录自身的名字链（从根到该目录），用于推导季号
      * @param showName `{TASKNAME}` 的取值（工具里是「剧名」输入框）
      * @param seasonOverride 指定季（非 null 时所有文件统一用这一季）；null = 按目录名自动识别
+     * @param folderOldName 选中目录现在的名字（用于算文件夹改名）
+     * @param folderNewName 选中目录的目标名（「剧名 (年份)」，开了 tmdb id 就再接「 tmdb-12345」）
      */
     suspend fun plan(
         rootFid: String,
@@ -107,14 +120,18 @@ class RenameCore(
         showName: String,
         seasonOverride: Int? = null,
         maxDepth: Int = DEFAULT_MAX_DEPTH,
+        folderOldName: String? = null,
+        folderNewName: String? = null,
         onPhase: (String) -> Unit = {},
     ): Plan {
         onPhase("扫描目录")
         val raw = mutableListOf<Entry>()
         collect(rootFid, rootDirNames, raw, depth = 0, maxDepth = maxDepth)
 
+        val folder = folderPlan(rootFid, folderOldName, folderNewName)
+
         onPhase("识别集号 ${raw.size}")
-        if (raw.isEmpty()) return Plan(rootFid, emptyList(), 0, 0)
+        if (raw.isEmpty()) return Plan(rootFid, emptyList(), 0, 0, folder)
 
         val draft = mutableListOf<PlannedFile>()
         var noEpisode = 0
@@ -184,7 +201,20 @@ class RenameCore(
             entries = resolved,
             skippedNoEpisode = noEpisode,
             skippedNoRuleMatch = noRule,
+            folderRename = folder,
         )
+    }
+
+    /** 文件夹改名预判：同名 / 空名都当「已经是目标名」，不产生改动 */
+    private fun folderPlan(fid: String, oldName: String?, newName: String?): PlannedFolder? {
+        if (oldName.isNullOrBlank() || newName.isNullOrBlank()) return null
+        val target = newName.trim().replace(Regex("[/\\\\:*?\"<>|]"), "_")
+        if (target.isBlank()) return null
+        return if (target == oldName) {
+            PlannedFolder(fid, oldName, target, PlanStatus.ALREADY_OK, "已经是目标名")
+        } else {
+            PlannedFolder(fid, oldName, target, PlanStatus.WILL_RENAME)
+        }
     }
 
     /** 执行选中条目；[onlyFids] 为 null 表示执行全部可改项 */
@@ -197,11 +227,25 @@ class RenameCore(
             it.status == PlanStatus.WILL_RENAME && it.newName != null &&
                 (onlyFids == null || it.file.fid in onlyFids)
         }
-        if (todo.isEmpty()) return ExecResult(emptyList(), emptyList())
+        if (todo.isEmpty() && plan.folderRename?.status != PlanStatus.WILL_RENAME) {
+            return ExecResult(emptyList(), emptyList())
+        }
 
         val renamed = java.util.Collections.synchronizedList(mutableListOf<RenamedItem>())
         val failures = java.util.Collections.synchronizedList(mutableListOf<String>())
         val total = todo.size
+
+        // 先把文件改完，最后再改文件夹名：文件按 fid 操作，与文件夹名字无关
+        if (plan.folderRename?.status == PlanStatus.WILL_RENAME) {
+            val folder = plan.folderRename
+            val reason = renameRaw(folder.fid, folder.newName)
+            if (reason == null) {
+                renamed += RenamedItem(folder.fid, folder.oldName, folder.newName)
+            } else {
+                failures += "文件夹改名失败：${folder.oldName} → ${folder.newName}（$reason）"
+            }
+        }
+        if (todo.isEmpty()) return ExecResult(renamed.toList(), failures.toList())
         val done = java.util.concurrent.atomic.AtomicInteger(0)
 
         coroutineScope {

@@ -26,6 +26,9 @@ import kotlinx.coroutines.launch
 /** 文件页的四步 */
 enum class RenameStep { SELECT, SETUP, PREVIEW, DONE }
 
+/** 季度：平铺 = 固定第一季；输入季数 = 指定某一季；多季 = 按 Season N 子文件夹分别识别 */
+enum class SeasonMode { FLAT, SINGLE, MULTI }
+
 /** 目录路径上的一节（root = 网盘根目录，不可参与改名） */
 data class DirCrumb(val fid: String, val name: String, val isRoot: Boolean = false)
 
@@ -56,8 +59,11 @@ class RenameToolViewModel(
         val rules: List<RenameRule> = emptyList(),
         val ruleKey: String = "",
         val showName: String = "",
-        val fixedSeason: Int? = null,      // null = 按目录名自动识别
-        val seasonText: String = "自动",
+        /** 季度三选一：平铺（=第一季）/ 输入季数 / 多季（按子文件夹识别） */
+        val seasonMode: SeasonMode = SeasonMode.FLAT,
+        val seasonNumber: Int = 1,
+        val showSeasonInput: Boolean = false,
+        val seasonInput: String = "",
 
         // TMDB 匹配：只用来把剧名对齐官方中文名、并拿出这部剧实际有哪些季
         val tmdbId: String = "",
@@ -103,6 +109,27 @@ class RenameToolViewModel(
             get() = path.joinToString(" / ") { it.name }.ifBlank { "还没有选择目录" }
 
         val rule: RenameRule? get() = rules.firstOrNull { it.key == ruleKey }
+
+        /** 传给 RenameCore 的季号：平铺=1、输入季数=指定值、多季=null（按目录名识别） */
+        val seasonOverride: Int?
+            get() = when (seasonMode) {
+                SeasonMode.FLAT -> 1
+                SeasonMode.SINGLE -> seasonNumber
+                SeasonMode.MULTI -> null
+            }
+
+        /** 文件夹目标名：剧名 (年份)，开了 tmdb id 就再接「 tmdb-12345」 */
+        val folderTargetName: String
+            get() = buildString {
+                append(showName.trim())
+                if (useTmdbId && tmdbId.isNotBlank()) {
+                    if (isNotEmpty()) append(" ")
+                    append("tmdb-").append(tmdbId)
+                }
+            }
+
+        /** 文件名里的剧名段（不含 tmdb id） */
+        val fileShowName: String get() = showName.trim()
         /** 内置的「通用视频命名」是否可用（文件页只用这一条） */
         val magicRule: RenameRule? get() = rules.firstOrNull { it.key == MAGIC_RULE_KEY }
         /** 「tmdb id」只有在通用命名 + 已匹配 TMDB 时可选 */
@@ -349,12 +376,28 @@ class RenameToolViewModel(
 
     fun setShowName(text: String) = _state.update { it.copy(showName = text) }
 
-    fun setSeason(mode: String) {
+    fun setSeasonMode(mode: SeasonMode) {
         _state.update {
             when (mode) {
-                "自动" -> it.copy(seasonText = "自动", fixedSeason = null)
-                else -> it.copy(seasonText = mode, fixedSeason = mode.filter { c -> c.isDigit() }.toIntOrNull() ?: 1)
+                SeasonMode.SINGLE -> it.copy(seasonMode = mode, showSeasonInput = true, seasonInput = it.seasonNumber.toString())
+                else -> it.copy(seasonMode = mode, showSeasonInput = false)
             }
+        }
+    }
+
+    fun dismissSeasonInput() = _state.update { it.copy(showSeasonInput = false) }
+
+    fun setSeasonInput(text: String) = _state.update { it.copy(seasonInput = text.filter { c -> c.isDigit() }.take(3)) }
+
+    /** 确认季数：0 明确不让过（特别版不在这条工具里做） */
+    fun confirmSeasonInput() {
+        val n = _state.value.seasonInput.toIntOrNull()
+        if (n == null || n < 1) {
+            _state.update { it.copy(error = "季数要填 1 以上的数字") }
+            return
+        }
+        _state.update {
+            it.copy(seasonMode = SeasonMode.SINGLE, seasonNumber = n, showSeasonInput = false, error = null)
         }
     }
 
@@ -415,20 +458,19 @@ class RenameToolViewModel(
             val info = TmdbClient(credential, store.loadBaseUrl()).fetchTv(item.id).getOrNull() ?: return@launch
             val seasons = info.seasons.filter { s -> s.seasonNumber >= 1 }
                 .sortedBy { s -> s.seasonNumber }
-            val count = seasons.firstOrNull { s -> s.seasonNumber == (_state.value.fixedSeason ?: 1) }
-                ?.episodeCount ?: 0
+            val season = _state.value.seasonOverride ?: (_state.value.seasonNumber)
+            val count = seasons.firstOrNull { s -> s.seasonNumber == season }?.episodeCount ?: 0
             _state.update {
                 it.copy(
                     tmdbSeasons = seasons.map { s -> s.seasonNumber },
                     tmdbEpisodeHint = if (seasons.isEmpty()) "" else buildString {
                         append("TMDB：共 ${seasons.size} 季")
-                        if (count > 0) append("，S%02d 共 %d 集".format(_state.value.fixedSeason ?: 1, count))
+                        if (count > 0) append("，S%02d 共 %d 集".format(season, count))
                     },
                     // 只有一季就直接替用户选上，省一次点击
-                    fixedSeason = it.fixedSeason ?: seasons.singleOrNull()?.seasonNumber,
-                    seasonText = it.fixedSeason?.let { f -> f.toString() }
-                        ?: seasons.singleOrNull()?.seasonNumber?.toString()
-                        ?: it.seasonText,
+                    seasonNumber = if (it.seasonMode == SeasonMode.FLAT && seasons.size == 1) {
+                        seasons.first().seasonNumber
+                    } else it.seasonNumber,
                 )
             }
         }
@@ -468,12 +510,8 @@ class RenameToolViewModel(
                 _state.update { it.copy(planning = false, error = "网盘未就绪") }
                 return@launch
             }
-            // 「tmdb id」打开时把 ID 拼进 {TASKNAME}：剧名 tmdb-12345.S01E01.mkv
-            val nameForRule = if (cur.useTmdbId && cur.tmdbId.isNotBlank()) {
-                "${cur.showName.trim()} tmdb-${cur.tmdbId}"
-            } else {
-                cur.showName.trim()
-            }
+            // 文件名里只放剧名（年份）；tmdb id 只进文件夹名，见 folderTargetName
+            val nameForRule = cur.fileShowName
             runCatching {
                 val core = RenameCore(a, rule)
                 core.plan(
@@ -481,7 +519,9 @@ class RenameToolViewModel(
                     // 路径上除根之外的名字都带上，季号才能从「Season 3」这类目录名读出来
                     rootDirNames = cur.path.drop(1).map { it.name },
                     showName = nameForRule,
-                    seasonOverride = cur.fixedSeason,
+                    seasonOverride = cur.seasonOverride,
+                    folderOldName = dir.name,
+                    folderNewName = cur.folderTargetName,
                     onPhase = { p -> _state.update { it.copy(phase = p) } },
                 )
             }.onSuccess { plan ->
@@ -522,7 +562,11 @@ class RenameToolViewModel(
         val cur = _state.value
         val plan = cur.plan ?: return
         val a = adapter ?: return
-        if (cur.selected.isEmpty()) {
+        if (cur.selected.isEmpty() && plan.folderRename?.status != RenameCore.PlanStatus.WILL_RENAME) {
+            _state.update { it.copy(error = "没有勾选任何文件") }
+            return
+        }
+        if (cur.selected.isEmpty() && cur.folderTargetName.isBlank()) {
             _state.update { it.copy(error = "没有勾选任何文件") }
             return
         }
@@ -539,12 +583,20 @@ class RenameToolViewModel(
                 return@launch
             }
             _state.update {
+                val newFolder = plan.folderRename?.takeIf { f -> f.status == RenameCore.PlanStatus.WILL_RENAME }
+                    ?.takeIf { f -> result.renamed.any { r -> r.fid == f.fid } }
+                val newPath = if (newFolder != null && it.path.isNotEmpty()) {
+                    it.path.dropLast(1) + it.path.last().copy(name = newFolder.newName)
+                } else {
+                    it.path
+                }
                 it.copy(
+                    path = newPath,
                     executing = false,
                     step = RenameStep.DONE,
                     phase = "",
                     result = result,
-                    undo = (it.undo + result.undoList).distinctBy { p -> p.first },
+                    undo = (it.undo + result.renamed.map { r -> r.fid to r.oldName }).distinctBy { p -> p.first },
                     message = if (result.failures.isEmpty()) null else result.failures.first(),
                 )
             }
