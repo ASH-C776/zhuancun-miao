@@ -188,8 +188,11 @@ object TransferClassifier {
                     // 与引擎保持同一深度上限：更深层的文件引擎也不会转，别把它们算进「命中」
                     if (depth + 1 <= maxDepth) walk(child, dirs + child.name, depth + 1)
                 } else if (VideoTypes.isVideo(child.name)) {
-                    // 两层本地过滤，先后顺序有意义：先看词（便宜），再看大小（也是纯本地比较）
-                    if (VideoTypes.isNoise(child.name, options.excludeWords)) {
+                    // 先判是不是剧场版：剧场版有内置语义（[EpisodeKey.analyze]），
+                    // 即便用户把「剧场版」也放进了排除词表，它也该落在「剧场版跳过」这一栏，
+                    // 不该被词表抢走算成「关键词排除」。
+                    val a = EpisodeKey.analyze(child.name, dirs)
+                    if (!a.movie && VideoTypes.isNoise(child.name, options.excludeWords)) {
                         noise += child.name
                         return@forEach
                     }
@@ -199,7 +202,6 @@ object TransferClassifier {
                         small += child.name
                         return@forEach
                     }
-                    val a = EpisodeKey.analyze(child.name, dirs)
                     val kind = when {
                         a.movie -> ItemKind.MOVIE
                         a.isHit -> ItemKind.MAIN

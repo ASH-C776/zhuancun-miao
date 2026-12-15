@@ -64,15 +64,15 @@ object VideoTypes {
     private val ARCHIVE = setOf("zip", "cas")
 
     /**
-     * 新建页平铺给用户点亮的全部排除词。
+     * 新建页平铺给用户点亮的全部排除词，也就是那排固定按钮。
      *
-     * 点亮 = 排除，灰 = 保留。默认只点亮其中 [DEFAULT_EXCLUDE_WORDS] 那四个；
-     * 「彩蛋 / 幕后」默认灰——彩蛋常是正片内容，一律排除会误杀。
+     * 点亮 = 排除，灰 = 保留。四项（预告 / 花絮 / 剧场版 / 大电影）默认全点亮，
+     * 用户点一下变灰即保留；自定义词走右边的「＋」，不在这里。
      */
-    val KNOWN_EXCLUDE_WORDS = listOf("预告", "花絮", "彩蛋", "幕后", "sample", "trailer")
+    val KNOWN_EXCLUDE_WORDS = listOf("预告", "花絮", "剧场版", "大电影")
 
     /** 默认点亮的排除词（与 [com.ashchan.cloudsaver.data.db.TaskEntity.DEFAULT_EXCLUDE_WORDS] 同源） */
-    val DEFAULT_EXCLUDE_WORDS = listOf("预告", "花絮", "sample", "trailer")
+    val DEFAULT_EXCLUDE_WORDS = listOf("预告", "花絮", "剧场版", "大电影")
 
     fun isVideo(fileName: String): Boolean {
         val ext = fileName.substringAfterLast('.', "").lowercase()

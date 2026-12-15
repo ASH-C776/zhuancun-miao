@@ -13,7 +13,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
  */
 @Database(
     entities = [TaskEntity::class, SnapshotEntity::class, RunRecordEntity::class, TaskSourceEntity::class],
-    version = 18,
+    version = 19,
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -272,8 +272,7 @@ abstract class AppDatabase : RoomDatabase() {
         /**
          * v18：任务的排除设置（关键词 / 小文件阈值）。
          *
-         * 老任务默认 `预告,花絮,sample,trailer` + 阈值 0（关）。
-         * 相对老行为唯一的差别是「彩蛋 / 幕后」不再默认排除——它们改为默认灰、用户点亮才排。
+         * 老任务默认 `预告,花絮,剧场版,大电影` + 阈值 0（关）。
          */
         val MIGRATION_17_18 = object : Migration(17, 18) {
             override fun migrate(db: SupportSQLiteDatabase) {
@@ -282,6 +281,21 @@ abstract class AppDatabase : RoomDatabase() {
                         TaskEntity.DEFAULT_EXCLUDE_WORDS + "'"
                 )
                 db.execSQL("ALTER TABLE tasks ADD COLUMN minBytes INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
+        /**
+         * v19：排除词的默认组合改成「预告 / 花絮 / 剧场版 / 大电影」。
+         *
+         * 只把**还停在旧默认值**的任务整组换掉（用户点过别的词、动过排除设置的都不动），
+         * 避免老任务点进去看到 sample / trailer 两个陌生的自定义 chip。
+         */
+        val MIGRATION_18_19 = object : Migration(18, 19) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "UPDATE tasks SET excludeWords = ? WHERE excludeWords = ?",
+                    arrayOf(TaskEntity.DEFAULT_EXCLUDE_WORDS, "预告,花絮,sample,trailer"),
+                )
             }
         }
 
@@ -304,10 +318,11 @@ abstract class AppDatabase : RoomDatabase() {
             MIGRATION_15_16,
             MIGRATION_16_17,
             MIGRATION_17_18,
+            MIGRATION_18_19,
         )
 
         /** 当前 schema 版本，供单测比对（版本号在 [Database] 注解上，改这里只是镜像） */
-        const val SCHEMA_VERSION: Int = 18
+        const val SCHEMA_VERSION: Int = 19
 
         fun get(context: Context): AppDatabase =
             instance ?: synchronized(this) {

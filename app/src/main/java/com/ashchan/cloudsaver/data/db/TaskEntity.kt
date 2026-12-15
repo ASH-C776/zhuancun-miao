@@ -107,9 +107,9 @@ data class TaskEntity(
     /**
      * 排除关键词（逗号分隔，命中的文件名不转存）。
      *
-     * 空串 = 不排除任何词；默认 `预告,花絮,sample,trailer`。
+     * 空串 = 不排除任何词；默认 `预告,花絮,剧场版,大电影`。
      * 与「内置」的剧场版剪枝不同，这张表完全由用户在新建页点亮，存在任务里而不是全局常量——
-     * 同一部剧在不同盘里「彩蛋/sample」的命名习惯经常不同，全局开关做不到。
+     * 同一部剧在不同盘里的命名习惯经常不同，全局开关做不到。
      */
     val excludeWords: String = DEFAULT_EXCLUDE_WORDS,
     /**
@@ -147,12 +147,12 @@ data class TaskEntity(
         const val EPISODE_MODE_TMDB: Int = 0
 
         /**
-         * 默认排除词：与老版本硬编码的 6 个词相比去掉了「彩蛋 / 幕后」。
+         * 默认排除词：新建任务时这四个按钮默认点亮 = 排除。
          *
-         * 原因：彩蛋常是正片内容（尤其是国漫番外），一律排除会误杀；这两个词改为默认灰、
-         * 用户点亮才排除。老任务迁移时也落成这组默认值。
+         * 「剧场版」除了这张词表，还有内置的剧场版剪枝（[com.ashchan.cloudsaver.data.EpisodeKey]），
+         * 这里显式列出来是为了让用户看得见、能一键关掉；「大电影」只靠这张词表生效。
          */
-        const val DEFAULT_EXCLUDE_WORDS: String = "预告,花絮,sample,trailer"
+        const val DEFAULT_EXCLUDE_WORDS: String = "预告,花絮,剧场版,大电影"
 
         /** 逗号串 → 词表（中英文逗号都认，去空去重，保持录入顺序） */
         fun parseWords(raw: String): List<String> =

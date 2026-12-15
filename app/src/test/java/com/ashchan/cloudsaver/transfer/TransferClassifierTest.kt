@@ -124,15 +124,15 @@ class TransferClassifierTest {
                 file("f3", "某某剧.S01E03.预告.mkv"),
             ))
         )
-        // 默认词表只有 预告/花絮/sample/trailer：彩蛋算正片，照转
+        // 默认词表只有 预告/花絮/剧场版/大电影：彩蛋算正片，照转
         val plan = TransferClassifier.plan(t)
         assertEquals(listOf("某某剧.S01E03.预告.mkv"), plan.noiseNames)
         assertTrue(plan.kept.any { it.name.contains("彩蛋") })
 
-        // 用户点亮「彩蛋」后才排除
+        // 用户把「彩蛋」自己加进词表后才排除
         val litAll = TransferClassifier.plan(
             t,
-            TransferClassifier.Options(excludeWords = VideoTypes.KNOWN_EXCLUDE_WORDS),
+            TransferClassifier.Options(excludeWords = VideoTypes.KNOWN_EXCLUDE_WORDS + "彩蛋"),
         )
         assertEquals(2, litAll.noiseNames.size)
         assertEquals(1, litAll.kept.size)
