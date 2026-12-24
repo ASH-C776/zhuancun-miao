@@ -33,9 +33,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
@@ -82,8 +82,9 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
-import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.ui.res.painterResource
+import com.ashchan.cloudsaver.R
 import com.ashchan.cloudsaver.rename.RenameCore
 import com.ashchan.cloudsaver.storage.RenameToolPrefs
 import com.ashchan.cloudsaver.ui.AppTabBar
@@ -591,7 +592,7 @@ private fun SetupStep(viewModel: RenameToolViewModel, state: RenameToolViewModel
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(
-                        Icons.Filled.Home,
+                        painter = painterResource(R.drawable.ic_folder),
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(20.dp),
@@ -718,27 +719,36 @@ private fun SeasonInputDialog(
     onDismiss: () -> Unit,
     onConfirm: () -> Unit,
 ) {
-    Dialog(onDismissRequest = onDismiss) {
-        Surface(shape = RoundedCornerShape(16.dp), tonalElevation = 3.dp) {
-            Column(Modifier.padding(20.dp)) {
-                Text("输入季数", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                Spacer(Modifier.height(4.dp))
+    val focus = remember { FocusRequester() }
+    // 弹窗刚挂载时焦点还没准备好，稍等一下再抢，键盘才会自己弹出来
+    LaunchedEffect(Unit) {
+        delay(180)
+        focus.requestFocus()
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("输入季数") },
+        text = {
+            Column {
                 Text(
                     "填数字，比如 2 就全部写成 S02",
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Spacer(Modifier.height(14.dp))
-                val focus = remember { FocusRequester() }
-                CompactField(
+                Spacer(Modifier.height(12.dp))
+                OutlinedTextField(
                     value = value,
                     onValueChange = onValueChange,
-                    placeholder = "季数",
-                    modifier = Modifier.fillMaxWidth(),
-                    keyboardType = KeyboardType.Number,
-                    focusRequester = focus,
-                    autoFocus = true,
-                    onImeAction = onConfirm,
+                    singleLine = true,
+                    placeholder = { Text("季数") },
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Number,
+                        imeAction = ImeAction.Done,
+                    ),
+                    keyboardActions = KeyboardActions(onDone = { onConfirm() }),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(focus),
                 )
                 if (hint.isNotBlank()) {
                     Spacer(Modifier.height(8.dp))
@@ -748,15 +758,11 @@ private fun SeasonInputDialog(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                Spacer(Modifier.height(18.dp))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    TextButton(onClick = onDismiss) { Text("取消") }
-                    Spacer(Modifier.width(8.dp))
-                    TextButton(onClick = onConfirm) { Text("确定") }
-                }
             }
-        }
-    }
+        },
+        confirmButton = { TextButton(onClick = onConfirm) { Text("确定") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+    )
 }
 
 /** 表单小节标题：与任务页 SectionLabel 同款（labelLarge / SemiBold） */
@@ -899,14 +905,9 @@ private fun PillChip(
 private fun TmdbPickDialog(state: RenameToolViewModel.State, viewModel: RenameToolViewModel) {
     var query by remember { mutableStateOf(state.showName) }
     AlertDialog(
-        shape = RoundedCornerShape(24.dp),
         onDismissRequest = { viewModel.closeTmdb() },
         title = {
-            Text(
-                "匹配 TMDB",
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-            )
+            Text("匹配 TMDB")
         },
         text = {
             Column(Modifier.heightIn(max = 440.dp)) {
@@ -1005,7 +1006,7 @@ private fun PreviewStep(viewModel: RenameToolViewModel, state: RenameToolViewMod
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(
-                    Icons.Filled.Home,
+                    painter = painterResource(R.drawable.ic_folder),
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(18.dp),
@@ -1017,21 +1018,42 @@ private fun PreviewStep(viewModel: RenameToolViewModel, state: RenameToolViewMod
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Text(
-                        text = if (folder.status == RenameCore.PlanStatus.WILL_RENAME) {
-                            "${folder.oldName} → ${folder.newName}"
-                        } else {
-                            "${folder.oldName}（${folder.note ?: "不变"}）"
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = if (folder.status == RenameCore.PlanStatus.WILL_RENAME) {
-                            MaterialTheme.colorScheme.onSurface
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    if (folder.status == RenameCore.PlanStatus.WILL_RENAME) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = folder.oldName,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                            Icon(
+                                Icons.AutoMirrored.Filled.ArrowForward,
+                                contentDescription = "改为",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier
+                                    .padding(horizontal = 4.dp)
+                                    .size(14.dp),
+                            )
+                            Text(
+                                text = folder.newName,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                        }
+                    } else {
+                        Text(
+                            text = "${folder.oldName}（${folder.note ?: "不变"}）",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
         }

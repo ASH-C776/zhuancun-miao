@@ -43,7 +43,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
@@ -82,6 +81,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.painterResource
 import com.ashchan.cloudsaver.R
 import androidx.compose.ui.platform.LocalContext
@@ -663,12 +663,11 @@ fun NewTaskScreen(
                                     error = null
                                 },
                             ) {
-                                // 没有 Material 的减号图标（core 包只有 Add/Delete），用等宽的半角减号字符，
-                                // 与「+」的线宽、粗细看起来一致
-                                Text(
-                                    "−",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_remove),
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp),
                                 )
                             }
                         }
@@ -711,7 +710,7 @@ fun NewTaskScreen(
             SettingRow(
                 icon = {
                     Icon(
-                        Icons.Default.Home,
+                        painterResource(R.drawable.ic_folder),
                         null,
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(20.dp),
@@ -990,9 +989,8 @@ fun NewTaskScreen(
 
     if (showTmdbHint) {
         AlertDialog(
-            shape = RoundedCornerShape(24.dp),
             onDismissRequest = { showTmdbHint = false },
-            title = { Text("TMDB", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold) },
+            title = { Text("TMDB") },
             text = { Text("请先配置 TMDB") },
             confirmButton = {
                 TextButton(onClick = { showTmdbHint = false }) { Text("知道了") }
@@ -1030,9 +1028,8 @@ fun NewTaskScreen(
 
     if (showCustomSeason) {
         AlertDialog(
-            shape = RoundedCornerShape(24.dp),
             onDismissRequest = { showCustomSeason = false },
-            title = { Text("输入季数", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold) },
+            title = { Text("输入季数") },
             text = {
                 Column {
                     // 弹窗一出来就抢焦点，数字键盘自动弹起，不用再点一下输入框
@@ -1082,9 +1079,8 @@ fun NewTaskScreen(
     // 自定义排除词：只有词表里没有的词才需要手动加（长按 chip 可删）
     if (showWordInput) {
         AlertDialog(
-            shape = RoundedCornerShape(24.dp),
             onDismissRequest = { showWordInput = false },
-            title = { Text("添加排除词", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold) },
+            title = { Text("添加排除词") },
             text = {
                 Column {
                     OutlinedTextField(
@@ -1121,9 +1117,8 @@ fun NewTaskScreen(
     val seasonConflict by viewModel.draftConflict.collectAsState()
     seasonConflict?.let { info ->
         AlertDialog(
-            shape = RoundedCornerShape(24.dp),
             onDismissRequest = { viewModel.dismissDraftSeasons() },
-            title = { Text("季号对不上，需要你确认", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold) },
+            title = { Text("季号对不上，需要你确认") },
             text = {
                 Column {
                     Text(
@@ -1583,14 +1578,15 @@ private fun WordChips(
                 onLongClick = { if (word !in known) onRemove(word) },
             )
         }
-        WordChip(text = "＋", lit = false, onClick = onAdd, onLongClick = {}, horizontalPadding = 16.dp)
+        WordChip(icon = Icons.Filled.Add, lit = false, onClick = onAdd, onLongClick = {}, horizontalPadding = 16.dp)
     }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun WordChip(
-    text: String,
+    text: String? = null,
+    icon: ImageVector? = null,
     lit: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
@@ -1608,16 +1604,26 @@ private fun WordChip(
             .padding(horizontal = horizontalPadding),
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            text,
-            style = MaterialTheme.typography.labelMedium,
-            color = if (lit) {
-                MaterialTheme.colorScheme.onPrimaryContainer
-            } else {
-                MaterialTheme.colorScheme.onSurfaceVariant
-            },
-            maxLines = 1,
-        )
+        val contentColor = if (lit) {
+            MaterialTheme.colorScheme.onPrimaryContainer
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        }
+        if (icon != null) {
+            Icon(
+                icon,
+                contentDescription = null,
+                tint = contentColor,
+                modifier = Modifier.size(18.dp),
+            )
+        } else {
+            Text(
+                text = text.orEmpty(),
+                style = MaterialTheme.typography.labelMedium,
+                color = contentColor,
+                maxLines = 1,
+            )
+        }
     }
 }
 
@@ -1911,9 +1917,8 @@ private fun TmdbSearchDialog(
     }
 
     AlertDialog(
-        shape = RoundedCornerShape(24.dp),
         onDismissRequest = onDismiss,
-        title = { Text("匹配 TMDB 剧集", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold) },
+        title = { Text("匹配 TMDB 剧集") },
         text = {
             Column(Modifier.heightIn(max = 460.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {

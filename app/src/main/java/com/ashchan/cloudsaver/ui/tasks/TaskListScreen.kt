@@ -34,7 +34,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
@@ -83,6 +82,8 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.ui.res.painterResource
+import com.ashchan.cloudsaver.R
 import com.ashchan.cloudsaver.data.TaskCard
 import com.ashchan.cloudsaver.data.Weekdays
 import com.ashchan.cloudsaver.data.db.SnapshotEntity
@@ -169,7 +170,7 @@ fun TaskListScreen(
                     Box {
                         IconButton(onClick = onOpenLog) {
                             Icon(
-                                Icons.Filled.List,
+                                painter = painterResource(R.drawable.ic_list_alt),
                                 contentDescription = "运行日志",
                                 modifier = Modifier.size(24.dp),
                             )
@@ -272,9 +273,8 @@ fun TaskListScreen(
 
     pendingDelete?.let { task ->
         AlertDialog(
-            shape = RoundedCornerShape(24.dp),
             onDismissRequest = { pendingDelete = null },
-            title = { Text("删除任务", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold) },
+            title = { Text("删除任务") },
             text = { Text("「${task.name}」将从列表移除，网盘里已转存的文件不受影响。", style = MaterialTheme.typography.bodyMedium) },
             confirmButton = {
                 TextButton(onClick = {
@@ -626,11 +626,13 @@ private fun RunPhaseText(text: String, color: Color, animated: Boolean = true) {
             maxLines = 1,
         )
         if (animated) {
-            Text(
-                text = "…",
-                modifier = Modifier.graphicsLayer { this.alpha = alpha },
-                style = MaterialTheme.typography.labelMedium,
-                color = color,
+            Icon(
+                painter = painterResource(R.drawable.ic_more_horiz),
+                contentDescription = null,
+                tint = color,
+                modifier = Modifier
+                    .size(14.dp)
+                    .graphicsLayer { this.alpha = alpha },
             )
         }
     }
@@ -644,7 +646,7 @@ private fun EmptyTasks(modifier: Modifier = Modifier, onAdd: () -> Unit) {
         verticalArrangement = Arrangement.Center,
     ) {
         Icon(
-            Icons.Filled.List,
+            painter = painterResource(R.drawable.ic_list_alt),
             contentDescription = null,
             tint = MaterialTheme.colorScheme.outlineVariant,
             modifier = Modifier.size(32.dp),

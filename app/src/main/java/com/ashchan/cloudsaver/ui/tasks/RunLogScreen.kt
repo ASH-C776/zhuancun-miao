@@ -115,9 +115,8 @@ fun RunLogScreen(
     ) { padding ->
         if (confirmClear) {
             androidx.compose.material3.AlertDialog(
-                shape = RoundedCornerShape(24.dp),
                 onDismissRequest = { confirmClear = false },
-                title = { Text("清除全部运行日志？", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold) },
+                title = { Text("清除全部运行日志？") },
                 text = { Text("共 ${runs.size} 条记录会被删除，任务和集数进度不受影响。") },
                 confirmButton = {
                     TextButton(onClick = {
@@ -222,9 +221,8 @@ private fun CrashLogBar(modifier: Modifier = Modifier) {
 
     if (showDialog) {
         androidx.compose.material3.AlertDialog(
-            shape = RoundedCornerShape(24.dp),
             onDismissRequest = { showDialog = false },
-            title = { Text("崩溃日志", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold) },
+            title = { Text("崩溃日志") },
             text = {
                 Column(
                     Modifier

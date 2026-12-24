@@ -45,7 +45,7 @@ private fun maskSecret(raw: String): String {
  * 用户从 TMDB 网站复制哪个都行，少一个需要理解的选项。
  */
 @Composable
-fun TmdbCredentialSection() {
+fun TmdbCredentialSection(showTitle: Boolean = true) {
     val context = LocalContext.current
     val store = remember { TmdbStore(context.applicationContext) }
     val scope = rememberCoroutineScope()
@@ -58,8 +58,10 @@ fun TmdbCredentialSection() {
     var success by remember { mutableStateOf(false) }
 
     Column(Modifier.fillMaxWidth()) {
-        Text("TMDB（可选）", style = MaterialTheme.typography.titleMedium)
-        Spacer(Modifier.height(8.dp))
+        if (showTitle) {
+            Text("TMDB（可选）", style = MaterialTheme.typography.titleMedium)
+            Spacer(Modifier.height(8.dp))
+        }
         OutlinedTextField(
             // 已保存的凭证只露前 9 位，其余用星号遮蔽（与 Refresh Token / Cookie 一致的脱敏口径）
             value = if (saved) maskSecret(input) else input,

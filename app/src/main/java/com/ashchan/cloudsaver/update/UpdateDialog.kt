@@ -33,7 +33,6 @@ fun UpdateDialog(
     onRetry: () -> Unit,
 ) {
     AlertDialog(
-        shape = RoundedCornerShape(24.dp),
         // 下载中不允许点外部关闭：中途关掉只会留下半截文件
         onDismissRequest = { if (progress == null) onDismiss() },
         title = {
@@ -43,8 +42,6 @@ fun UpdateDialog(
                     failed -> "下载失败"
                     else -> "发现新版本"
                 },
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
             )
         },
         text = {

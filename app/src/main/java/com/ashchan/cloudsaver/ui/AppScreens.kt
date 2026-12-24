@@ -49,6 +49,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.size
@@ -70,7 +71,6 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.Refresh
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -99,6 +99,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
@@ -121,6 +122,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -300,7 +302,7 @@ fun currentVersion(): String {
 
 /** 通用顶栏 */
 @Composable
-private fun AppTopBar(title: String, onBack: (() -> Unit)? = null, actions: @Composable (() -> Unit)? = null) {
+internal fun AppTopBar(title: String, onBack: (() -> Unit)? = null, actions: @Composable (() -> Unit)? = null) {
     TopAppBar(
         title = { Text(title) },
         navigationIcon = {
@@ -351,257 +353,6 @@ private fun Modifier.tappable(
         )
 }
 
-@Composable
-fun SettingsScreen(
-    viewModel: AppViewModel,
-    themeMode: Int = THEME_AUTO,
-    onThemeModeChange: (Int) -> Unit = {},
-    updateManager: com.ashchan.cloudsaver.update.UpdateManager,
-    onSelectTab: (MainTab) -> Unit = {},
-) {
-    val driveType by viewModel.settingsDriveType.collectAsState()
-    val accounts by viewModel.accounts.collectAsState()
-    val account = accounts[driveType]
-    val loading by viewModel.loginLoading.collectAsState()
-    val error by viewModel.loginError.collectAsState()
-    val updateAvailable by updateManager.available.collectAsState()
-    val smsState by viewModel.smsLoginState.collectAsState()
-
-    // 系统返回键回主页（而不是退出 App）
-    BackHandler { viewModel.go(Screen.TASKS) }
-
-    var accessToken by remember { mutableStateOf("") }
-    var refreshToken by remember { mutableStateOf("") }
-    var cookie by remember { mutableStateOf("") }
-    var showQuarkCookie by remember { mutableStateOf(false) }
-
-    // 凭证脱敏显示：前 9 位可见，其后以星号遮蔽（仅界面展示，存储保持原样）
-    fun maskSecret(raw: String): String {
-        if (raw.length <= 9) return raw
-        val rest = raw.length - 9
-        return raw.take(9) + "*".repeat(minOf(rest, 12))
-    }
-
-    // 回填已保存凭证
-    LaunchedEffect(driveType) {
-        val saved = viewModel.loadSavedCredential()
-        if (saved != null) {
-            when (driveType) {
-                DriveType.GUANGYA -> {
-                    val parts = saved.split("||", limit = 2)
-                    refreshToken = parts.getOrElse(1) { "" }.ifBlank { parts.getOrElse(0) { "" } }
-                }
-                DriveType.QUARK -> cookie = saved
-                null -> {}
-            }
-        }
-    }
-
-    Scaffold(
-        topBar = { AppTopBar("设置", onBack = null) },
-        bottomBar = { AppTabBar(selected = MainTab.SETTINGS, onSelect = onSelectTab) },
-    ) { padding ->
-        Column(
-            modifier = Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState())
-                .padding(16.dp),
-        ) {
-            Text("网盘账号", style = MaterialTheme.typography.titleMedium)
-            Spacer(Modifier.height(8.dp))
-
-            // 网盘选择（右上角带「已登录」绿点，不遮挡标题文字）
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                DriveType.entries.forEach { type ->
-                    val loggedIn = accounts[type] != null
-                    Card(
-                        modifier = Modifier
-                            .weight(1f)
-                            .tappable { viewModel.selectDrive(type) },
-                        colors = CardDefaults.cardColors(
-                            containerColor = if (driveType == type) {
-                                MaterialTheme.colorScheme.primaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.surfaceVariant
-                            },
-                        ),
-                    ) {
-                        Box(Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
-                            Text(
-                                text = type.displayName,
-                                modifier = Modifier.align(Alignment.Center),
-                                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            if (loggedIn) {
-                                // 右上角已登录绿点（状态指示，不挡文字）
-                                Surface(
-                                    shape = RoundedCornerShape(50),
-                                    color = SuccessGreen,
-                                    modifier = Modifier
-                                        .align(Alignment.TopEnd)
-                                        .padding(top = 8.dp, end = 8.dp)
-                                        .size(10.dp),
-                                ) {}
-                            }
-                        }
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(16.dp))
-
-            when (driveType) {
-                DriveType.GUANGYA -> {
-                    SmsLoginEntry(enabled = account == null, onClick = { viewModel.openSmsLogin() })
-                    HorizontalDivider(Modifier.padding(vertical = 8.dp))
-                    OutlinedTextField(
-                        value = if (account != null) maskSecret(refreshToken) else refreshToken,
-                        onValueChange = { refreshToken = it },
-                        label = { Text("Refresh Token") },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true,
-                        readOnly = account != null,
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    Button(
-                        onClick = {
-                            if (account != null) {
-                                // 仅退出登录，不清空输入框里的凭证（方便再次登录）
-                                viewModel.logout()
-                            } else {
-                                viewModel.login("||$refreshToken")
-                            }
-                        },
-                        enabled = !loading && (account != null || refreshToken.isNotBlank()),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        if (loading) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                        else Text(if (account != null) "退出登录" else "登录")
-                    }
-                }
-
-                DriveType.QUARK -> {
-                    Text(
-                        text = "获取 Quark Cookie",
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (account == null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .tappable(enabled = account == null) { if (account == null) showQuarkCookie = true }
-                            .padding(vertical = 8.dp),
-                    )
-                    HorizontalDivider(Modifier.padding(vertical = 8.dp))
-                    OutlinedTextField(
-                        value = if (account != null) maskSecret(cookie) else cookie,
-                        onValueChange = { cookie = it },
-                        label = { Text("Cookie") },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true,
-                        readOnly = account != null,
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    Button(
-                        onClick = {
-                            if (account != null) {
-                                // 仅退出登录，不清空输入框里的凭证（方便再次登录）
-                                viewModel.logout()
-                            } else {
-                                viewModel.login(cookie.trim())
-                            }
-                        },
-                        enabled = !loading && (account != null || cookie.isNotBlank()),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        if (loading) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                        else Text(if (account != null) "退出登录" else "登录")
-                    }
-                }
-
-                null -> Text("请选择要配置的网盘", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-
-            // 光鸭短信验证码登录弹框
-            if (smsState.open) {
-                GuangYaSmsDialog(
-                    state = smsState,
-                    onAgree = { viewModel.smsAgreeDeclaration() },
-                    onRequestCode = { viewModel.smsRequestCode(it) },
-                    onHumanVerified = { viewModel.smsHumanVerified(it) },
-                    onSubmitCode = { viewModel.smsSubmitCode(it) },
-                    onClose = { viewModel.closeSmsLogin() },
-                    onTokenObtained = { refreshToken = it },
-                )
-            }
-
-            // 夸克 Cookie 获取弹框（内置 WebView 登录 → 自动读取 Cookie）
-            if (showQuarkCookie) {
-                QuarkCookieDialog(
-                    onCookieObtained = {
-                        cookie = it
-                        showQuarkCookie = false
-                    },
-                    onClose = { showQuarkCookie = false },
-                )
-            }
-
-            error?.let {
-                Spacer(Modifier.height(8.dp))
-                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
-                    Text(it, color = MaterialTheme.colorScheme.onErrorContainer, modifier = Modifier.padding(12.dp))
-                }
-            }
-
-            // TMDB（可选）：追剧任务靠它算「最新集」与更新日
-            Spacer(Modifier.height(24.dp))
-            TmdbCredentialSection()
-
-            // 外观：主题切换从旧主页搬到设置页（旧主页下线后不能丢功能）
-            Spacer(Modifier.height(24.dp))
-            Text("外观", style = MaterialTheme.typography.titleMedium)
-            Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(
-                    THEME_AUTO to "跟随系统",
-                    THEME_LIGHT to "浅色",
-                    THEME_DARK to "深色",
-                ).forEach { (mode, label) ->
-                    FilterChip(
-                        selected = themeMode == mode,
-                        onClick = { onThemeModeChange(mode) },
-                        label = { Text(label) },
-                    )
-                }
-            }
-
-            // 自动化：后台自动刷新（独立 auto_sync_prefs，不动数据库、不动任务列表）
-            AutoSyncSection()
-
-            // 底部：关于 / 打赏作者
-            Spacer(Modifier.height(24.dp))
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            SettingsEntry("关于", "版本信息与使用说明", showDot = updateAvailable != null) { viewModel.go(Screen.ABOUT) }
-            SettingsEntry("打赏作者", "如果觉得好用，请作者喝杯奶茶") { viewModel.go(Screen.DONATE) }
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            Spacer(Modifier.height(16.dp))
-        }
-    }
-}
-
-// 设置页「验证码获取」入口行：光鸭登录标题下，单行、明确可点击
-@Composable
-private fun SmsLoginEntry(enabled: Boolean, onClick: () -> Unit) {
-    Text(
-        text = "验证码获取 Refresh token",
-        style = MaterialTheme.typography.bodyMedium,
-        fontWeight = FontWeight.SemiBold,
-        color = if (enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
-        modifier = Modifier
-            .fillMaxWidth()
-            .tappable(enabled = enabled) { if (enabled) onClick() }
-            .padding(vertical = 8.dp),
-    )
-}
-
 // ==================== 光鸭短信验证码登录弹框 ====================
 
 @Composable
@@ -627,7 +378,7 @@ fun GuangYaSmsDialog(
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
         Surface(
-            shape = RoundedCornerShape(24.dp),
+            shape = MaterialTheme.shapes.extraLarge,
             color = MaterialTheme.colorScheme.surface,
             tonalElevation = 6.dp,
             modifier = Modifier
@@ -665,7 +416,11 @@ private fun SmsDeclaration(onAgree: () -> Unit) {
     ) {
         Column(Modifier.padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("🔒", style = MaterialTheme.typography.titleMedium)
+                Icon(
+                    Icons.Filled.Lock,
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp),
+                )
                 Spacer(Modifier.width(8.dp))
                 Text("隐私说明", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
             }
@@ -866,46 +621,6 @@ private fun extractCaptchaToken(url: String): String? {
     return null
 }
 
-/** 设置页底部列表入口行：标题 + 副标题 + 右侧箭头（可选红点提示） */
-@Composable
-private fun SettingsEntry(title: String, subtitle: String, showDot: Boolean = false, onClick: () -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .tappable { onClick() }
-            .padding(vertical = 16.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(
-                title,
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            Text(
-                subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        if (showDot) {
-            Spacer(Modifier.width(8.dp))
-            Box(
-                Modifier
-                    .size(8.dp)
-                    .background(UpdateDotRed, CircleShape),
-            )
-        }
-        Icon(
-            Icons.Filled.ArrowForward,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(16.dp),
-        )
-    }
-}
-
 // ==================== 夸克 Cookie 获取页（全屏 WebView 登录 → 自动读取 Cookie） ====================
 
 /** 夸克登录页候选入口：主域名被网络掐断时依次降级尝试 */
@@ -946,7 +661,7 @@ private fun describeWebError(code: Int, desc: String): String {
 
 /** 夸克 Cookie 获取页：内置 WebView 登录 → 登录成功后自动读取 Cookie 回填 */
 @Composable
-private fun QuarkCookieDialog(
+internal fun QuarkCookieDialog(
     onCookieObtained: (String) -> Unit,
     onClose: () -> Unit,
 ) {
