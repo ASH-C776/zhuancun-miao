@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- 转存喵：图标深灰色底 -->
-    <color name="ic_launcher_background">#2C2C2E</color>
+    <!-- 转存喵：图标浅米白底（自适应图标背景铺满 108dp 画布） -->
+    <color name="ic_launcher_background">#F7F2E8</color>
 </resources>
