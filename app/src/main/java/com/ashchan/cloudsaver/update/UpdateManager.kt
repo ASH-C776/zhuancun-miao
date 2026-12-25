@@ -42,6 +42,18 @@ class UpdateManager(private val context: Context) {
     private val _failed = MutableStateFlow(false)
     val failed: StateFlow<Boolean> = _failed.asStateFlow()
 
+    private val _checking = MutableStateFlow(false)
+    /** 是否正在请求 Release 列表 */
+    val checking: StateFlow<Boolean> = _checking.asStateFlow()
+
+    private val _manualPrompt = MutableStateFlow(false)
+    /** 手动点「检查更新」触发的弹窗：允许在关于页直接弹，不等回到主页面 */
+    val manualPrompt: StateFlow<Boolean> = _manualPrompt.asStateFlow()
+
+    private val _message = MutableStateFlow<String?>(null)
+    /** 手动检查后的内联提示（已是最新版本 / 检查失败） */
+    val message: StateFlow<String?> = _message.asStateFlow()
+
     /** 当前已装版本号（与 build.gradle 同一算法；debug 的 `-debug` 后缀由 PackageManager 给出，不影响比较） */
     fun currentVersionCode(): Int = runCatching {
         val info = context.packageManager.getPackageInfo(context.packageName, 0)
@@ -62,30 +74,48 @@ class UpdateManager(private val context: Context) {
             delay(UpdatePrefs.START_DELAY_MS)
             val now = System.currentTimeMillis()
             if (prefs.isThrottled(now)) return@launch
-            val info = source.check(currentVersionCode(), prefs.dismissedCode) ?: run {
-                prefs.lastCheckMs = now
-                return@launch
-            }
+            val info = runCatching {
+                source.check(currentVersionCode(), prefs.dismissedCode)
+            }.getOrNull()
             prefs.lastCheckMs = now
+            if (info == null) return@launch
             _available.value = info
             _prompt.value = true
+            _manualPrompt.value = false
         }
     }
 
-    /** 手动检查（设置/关于页用），不受 24 小时节流 */
+    /**
+     * 手动检查（关于页「检查更新」用）：不受 24 小时节流，也不受 dismissedCode 过滤，
+     * 有新版立即弹窗；无新版 / 网络异常给内联提示，失败静默不打断使用。
+     */
     fun checkNow() {
+        if (_checking.value) return
         scope.launch {
-            val info = source.check(currentVersionCode(), prefs.dismissedCode) ?: return@launch
+            _checking.value = true
+            _message.value = null
+            _manualPrompt.value = false
+            val info = runCatching { source.check(currentVersionCode(), 0) }.getOrNull()
+            _checking.value = false
             prefs.lastCheckMs = System.currentTimeMillis()
+            if (info == null) {
+                _available.value = null
+                _prompt.value = false
+                _message.value = "已是最新版本"
+                return@launch
+            }
             _available.value = info
             _prompt.value = true
+            _manualPrompt.value = true
         }
     }
 
     fun dismiss() {
         _available.value?.let { prefs.dismissedCode = it.versionCode }
         _prompt.value = false
+        _manualPrompt.value = false
         _failed.value = false
+        _message.value = null
     }
 
     /** 下载并在完成后拉起系统安装器 */
@@ -101,6 +131,7 @@ class UpdateManager(private val context: Context) {
                 _failed.value = true
             } else {
                 _prompt.value = false
+                _manualPrompt.value = false
                 install(file)
             }
         }

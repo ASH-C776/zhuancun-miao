@@ -78,8 +78,10 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -720,10 +722,19 @@ private fun SeasonInputDialog(
     onConfirm: () -> Unit,
 ) {
     val focus = remember { FocusRequester() }
-    // 弹窗刚挂载时焦点还没准备好，稍等一下再抢，键盘才会自己弹出来
+    var seasonField by remember { mutableStateOf(TextFieldValue(value)) }
+    var selectionApplied by remember { mutableStateOf(false) }
+    LaunchedEffect(value) {
+        if (seasonField.text != value) seasonField = seasonField.copy(text = value)
+    }
+    // 弹窗刚挂载时焦点还没准备好，稍等一下再抢，键盘才会自己弹出来；光标默认落在数字末尾
     LaunchedEffect(Unit) {
         delay(180)
         focus.requestFocus()
+        if (!selectionApplied) {
+            selectionApplied = true
+            seasonField = seasonField.copy(selection = TextRange(seasonField.text.length))
+        }
     }
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -737,8 +748,11 @@ private fun SeasonInputDialog(
                 )
                 Spacer(Modifier.height(12.dp))
                 OutlinedTextField(
-                    value = value,
-                    onValueChange = onValueChange,
+                    value = seasonField,
+                    onValueChange = { next ->
+                        seasonField = next
+                        onValueChange(next.text)
+                    },
                     singleLine = true,
                     placeholder = { Text("季数") },
                     keyboardOptions = KeyboardOptions(
@@ -748,7 +762,13 @@ private fun SeasonInputDialog(
                     keyboardActions = KeyboardActions(onDone = { onConfirm() }),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .focusRequester(focus),
+                        .focusRequester(focus)
+                        .onFocusChanged {
+                            if (it.isFocused && !selectionApplied) {
+                                selectionApplied = true
+                                seasonField = seasonField.copy(selection = TextRange(seasonField.text.length))
+                            }
+                        },
                 )
                 if (hint.isNotBlank()) {
                     Spacer(Modifier.height(8.dp))
@@ -903,7 +923,7 @@ private fun PillChip(
 /** TMDB 搜索弹窗：搜剧名 → 挑一条 → 回填官方剧名（和任务页同一个交互） */
 @Composable
 private fun TmdbPickDialog(state: RenameToolViewModel.State, viewModel: RenameToolViewModel) {
-    var query by remember { mutableStateOf(state.showName) }
+    var query by remember { mutableStateOf(cleanDefaultTitle(state.showName)) }
     AlertDialog(
         onDismissRequest = { viewModel.closeTmdb() },
         title = {

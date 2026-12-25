@@ -12,6 +12,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -79,6 +80,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -311,7 +313,14 @@ private fun TaskRow(
     val snap = card.snapshot
     var menuOpen by remember { mutableStateOf(false) }
 
-    Box(modifier = modifier) {
+    BoxWithConstraints(modifier = modifier) {
+        // 菜单锚在当前卡片：水平贴卡片右侧（留 8dp），纵向落在卡片中部偏右下刷新按钮附近。
+        // DropdownMenu 自身的 MenuPositionProvider 会在靠近屏幕底部/右侧时自动上翻或左移。
+        val menuWidth = 184.dp
+        val menuOffset = DpOffset(
+            x = (maxWidth - menuWidth - 8.dp).coerceAtLeast(0.dp),
+            y = -76.dp,
+        )
         val cardShape = RoundedCornerShape(16.dp)
         Card(
             modifier = Modifier
@@ -518,36 +527,37 @@ private fun TaskRow(
                 }
             }
         }
-    }
 
-    // 长按菜单：纯文字三项，置顶在上、删除在下（删除仍走二次确认）
-    DropdownMenu(
-        expanded = menuOpen,
-        onDismissRequest = { menuOpen = false },
-        modifier = Modifier.width(184.dp),
-    ) {
-        DropdownMenuItem(
-            text = { Text(if (task.pinned) "取消置顶" else "置顶") },
-            onClick = {
-                menuOpen = false
-                onTogglePin()
-            },
-        )
-        DropdownMenuItem(
-            text = { Text("统一重命名") },
-            onClick = {
-                menuOpen = false
-                onRename()
-            },
-        )
-        HorizontalDivider()
-        DropdownMenuItem(
-            text = { Text("删除任务", color = MaterialTheme.colorScheme.error) },
-            onClick = {
-                menuOpen = false
-                onRequestDelete()
-            },
-        )
+        // 长按菜单：纯文字三项，置顶在上、删除在下（删除仍走二次确认）
+        DropdownMenu(
+            expanded = menuOpen,
+            onDismissRequest = { menuOpen = false },
+            offset = menuOffset,
+            modifier = Modifier.width(menuWidth),
+        ) {
+            DropdownMenuItem(
+                text = { Text(if (task.pinned) "取消置顶" else "置顶") },
+                onClick = {
+                    menuOpen = false
+                    onTogglePin()
+                },
+            )
+            DropdownMenuItem(
+                text = { Text("统一重命名") },
+                onClick = {
+                    menuOpen = false
+                    onRename()
+                },
+            )
+            HorizontalDivider()
+            DropdownMenuItem(
+                text = { Text("删除任务", color = MaterialTheme.colorScheme.error) },
+                onClick = {
+                    menuOpen = false
+                    onRequestDelete()
+                },
+            )
+        }
     }
 }
 

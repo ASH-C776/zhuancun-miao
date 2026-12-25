@@ -69,4 +69,15 @@ class UpdateRulesTest {
         )
         assertEquals("gitee", UpdateRules.pickLatest(cand, 700)?.source)
     }
+
+    @Test
+    fun `拉取优先 Gitee 再回退 GitHub`() {
+        val gitee = listOf(UpdateInfo("0.18.2", 1802, "https://gitee.com/x.apk", "gitee"))
+        val github = listOf(UpdateInfo("0.18.3", 1803, "https://github.com/x.apk", "github"))
+        // Gitee 有更高版本时直接用 Gitee，不再请求 GitHub
+        assertEquals("gitee", UpdateRules.pickGiteeFirst(gitee, github, 1800)?.source)
+        // Gitee 无更高版本 / 不可用时才回退 GitHub
+        assertEquals("github", UpdateRules.pickGiteeFirst(emptyList(), github, 1800)?.source)
+        assertNull(UpdateRules.pickGiteeFirst(emptyList(), emptyList(), 1800))
+    }
 }

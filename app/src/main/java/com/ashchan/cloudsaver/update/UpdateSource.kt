@@ -2,8 +2,6 @@ package com.ashchan.cloudsaver.update
 
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -55,16 +53,14 @@ class DefaultUpdateSource(private val context: Context) : UpdateSource {
 
     override suspend fun check(currentCode: Int, dismissedCode: Int): UpdateInfo? =
         withContext(Dispatchers.IO) {
-            val candidates = coroutineScope {
-                val gitee = async {
-                    runCatching { fetchReleases(giteeUrl(), "gitee") }.getOrNull().orEmpty()
-                }
-                val github = async {
-                    runCatching { fetchReleases(githubUrl(), "github") }.getOrNull().orEmpty()
-                }
-                gitee.await() + github.await()
-            }
-            val latest = UpdateRules.pickLatest(candidates, currentCode) ?: return@withContext null
+            // 拉取顺序：优先 Gitee（国内可达、下载快），无可用更新或失败时才回退 GitHub
+            val gitee = runCatching { fetchReleases(giteeUrl(), "gitee") }.getOrNull().orEmpty()
+            val fromGitee = UpdateRules.pickLatest(gitee, currentCode)
+            val latest = fromGitee ?: run {
+                val github = runCatching { fetchReleases(githubUrl(), "github") }
+                    .getOrNull().orEmpty()
+                UpdateRules.pickLatest(github, currentCode)
+            } ?: return@withContext null
             // 用户点过取消的版本不再弹；更高版本仍会弹
             if (latest.versionCode == dismissedCode) null else latest
         }
@@ -73,17 +69,23 @@ class DefaultUpdateSource(private val context: Context) : UpdateSource {
 
     private fun giteeUrl(): String = if (GITEE_REPO.isBlank()) "" else GITEE_API.format(GITEE_REPO)
 
-    /** 拉一端的 Release 列表并解析成候选（prerelease / draft 直接跳过，不推测试包） */
-    private fun fetchReleases(apiUrl: String, source: String): List<UpdateInfo> {
-        if (apiUrl.isBlank()) return emptyList()
+    private fun getJson(apiUrl: String): String? {
+        if (apiUrl.isBlank()) return null
         val request = Request.Builder()
             .url(apiUrl)
             .header("Accept", "application/vnd.github+json")
             .header("User-Agent", "zhuancun-miao-app")
             .build()
         client.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) return emptyList()
-            val body = response.body?.string().orEmpty()
+            if (!response.isSuccessful) return null
+            return response.body?.string()
+        }
+    }
+
+    /** 拉一端的 Release 列表并解析成候选（prerelease / draft 直接跳过，不推测试包） */
+    private fun fetchReleases(apiUrl: String, source: String): List<UpdateInfo> {
+        val body = getJson(apiUrl) ?: return emptyList()
+        return try {
             val arr = JSONArray(body)
             val out = mutableListOf<UpdateInfo>()
             for (i in 0 until arr.length()) {
@@ -109,56 +111,90 @@ class DefaultUpdateSource(private val context: Context) : UpdateSource {
                     source = source,
                 )
             }
-            return out
+            out
+        } catch (_: Exception) {
+            emptyList()
         }
     }
+
+    /** 主源下载失败时，去另一端按同 tag 找同一个 APK 的直链 */
+    private fun resolveMirrorUrl(info: UpdateInfo): String? = runCatching {
+        val api = if (info.source == "gitee") githubUrl() else giteeUrl()
+        val body = getJson(api) ?: return@runCatching null
+        val arr = JSONArray(body)
+        val expectedTag = "v${info.versionName}"
+        for (i in 0 until arr.length()) {
+            val rel = arr.getJSONObject(i)
+            if (rel.optString("tag_name").trim() != expectedTag) continue
+            val assets = rel.optJSONArray("assets") ?: continue
+            for (j in 0 until assets.length()) {
+                val asset = assets.getJSONObject(j)
+                if (!asset.optString("name").endsWith(".apk", ignoreCase = true)) continue
+                val url = asset.optString("browser_download_url").takeIf { it.isNotBlank() }
+                if (url != null) return@runCatching url
+            }
+        }
+        null
+    }.getOrNull()
 
     override suspend fun download(info: UpdateInfo, onProgress: (Int) -> Unit): File? =
         withContext(Dispatchers.IO) {
             val dir = File(context.filesDir, "update").apply { mkdirs() }
             val file = File(dir, "转存喵-${info.versionName}.apk")
-            var lastPercent = -1
-            try {
-                val request = Request.Builder().url(info.downloadUrl).build()
-                client.newCall(request).execute().use { response ->
-                    if (!response.isSuccessful) return@withContext null
-                    val total = response.body?.contentLength() ?: 0L
-                    val body = response.body ?: return@withContext null
-                    body.byteStream().use { input ->
-                        file.outputStream().use { output ->
-                            val buffer = ByteArray(64 * 1024)
-                            var written = 0L
-                            while (true) {
-                                val read = input.read(buffer)
-                                if (read <= 0) break
-                                output.write(buffer, 0, read)
-                                written += read
-                                if (total > 0) {
-                                    val percent = (written * 100 / total).toInt()
-                                    // 只在整数变化时上报，避免每 64KB 触发一次重组
-                                    if (percent != lastPercent) {
-                                        lastPercent = percent
-                                        onProgress(percent.coerceIn(0, 100))
-                                    }
+            // 下载顺序同样优先 Gitee；主源不可用时依次尝试已记录的 / 另一端同版本镜像
+            val urls = buildList {
+                add(info.downloadUrl)
+                info.mirrorUrl?.let { add(it) }
+                resolveMirrorUrl(info)?.let { add(it) }
+            }.distinct()
+            for (url in urls) {
+                if (downloadFrom(url, file, onProgress)) {
+                    onProgress(100)
+                    return@withContext file
+                }
+            }
+            null
+        }
+
+    /** 单次下载 + 两道校验（Content-Length 对齐、≥1KB）；失败删半截文件 */
+    private fun downloadFrom(url: String, file: File, onProgress: (Int) -> Unit): Boolean {
+        var lastPercent = -1
+        var ok = false
+        try {
+            val request = Request.Builder().url(url).build()
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return false
+                val total = response.body?.contentLength() ?: 0L
+                val body = response.body ?: return false
+                body.byteStream().use { input ->
+                    file.outputStream().use { output ->
+                        val buffer = ByteArray(64 * 1024)
+                        var written = 0L
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read <= 0) break
+                            output.write(buffer, 0, read)
+                            written += read
+                            if (total > 0) {
+                                val percent = (written * 100 / total).toInt()
+                                // 只在整数变化时上报，避免每 64KB 触发一次重组
+                                if (percent != lastPercent) {
+                                    lastPercent = percent
+                                    onProgress(percent.coerceIn(0, 100))
                                 }
                             }
                         }
                     }
-                    // 两道校验：有 Content-Length 时必须对得上；最小 1KB 防 0 字节 / HTML 错误页
-                    if (total > 0 && file.length() != total) {
-                        file.delete()
-                        return@withContext null
-                    }
                 }
-                if (file.length() < 1024) {
-                    file.delete()
-                    return@withContext null
-                }
-                onProgress(100)
-                file
-            } catch (_: Exception) {
-                runCatching { file.delete() }
-                null
+                // 有 Content-Length 时必须对得上，挡住 CDN 半截或 HTML 错误页
+                if (total > 0 && file.length() != total) return false
             }
+            ok = file.length() >= 1024
+        } catch (_: Exception) {
+            ok = false
+        } finally {
+            if (!ok) runCatching { file.delete() }
         }
+        return ok
+    }
 }

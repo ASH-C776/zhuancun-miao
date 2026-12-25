@@ -12,6 +12,8 @@ data class UpdateInfo(
     val downloadUrl: String,
     /** `gitee` / `github` */
     val source: String,
+    /** 同一版本在另一端的 APK 直链，仅主源下载失败时兜底 */
+    val mirrorUrl: String? = null,
 )
 
 /**
@@ -52,4 +54,14 @@ object UpdateRules {
                 .thenBy { it.source == "gitee" }
         )
     }
+
+    /**
+     * 优先 Gitee，再回退 GitHub：Gitee 有更高版本就用 Gitee，
+     * 只有 Gitee 不可用 / 没有更高版本时才采纳 GitHub 的结果。
+     */
+    fun pickGiteeFirst(
+        gitee: List<UpdateInfo>,
+        github: List<UpdateInfo>,
+        currentCode: Int,
+    ): UpdateInfo? = pickLatest(gitee, currentCode) ?: pickLatest(github, currentCode)
 }

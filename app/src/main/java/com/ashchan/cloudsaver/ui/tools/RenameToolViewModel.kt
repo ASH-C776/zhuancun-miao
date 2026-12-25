@@ -36,6 +36,18 @@ data class DirCrumb(val fid: String, val name: String, val isRoot: Boolean = fal
 const val MAGIC_RULE_KEY = "\$TV_MAGIC"
 
 /**
+ * 默认带入片名清洗：只保留第一个空格或英文点 `.` 之前的片名核心字段。
+ * 例如「一眉道人.1989.1080P」→「一眉道人」；纯中文原名原样保留。
+ * 仅用于默认带入与 TMDB 初始化，不处理用户手动输入。
+ */
+internal fun cleanDefaultTitle(raw: String): String {
+    val s = raw.trim()
+    val idx = s.indexOfFirst { it == ' ' || it == '.' }
+    val core = if (idx < 0) s else s.substring(0, idx).trim()
+    return core.ifBlank { s }
+}
+
+/**
  * 「文件」页的状态机：选目录 → 规则与参数 → 预览 → 执行。
  *
  * 全部状态放这里，页面只负责画；返回键按步骤回退，不会退回上一个 App 页面。
@@ -98,6 +110,9 @@ class RenameToolViewModel(
 
         /** 是否正停在「选择目录」二级页；false = 停在文件页首页的目录摘要 */
         val picking: Boolean = false,
+
+        /** 上次确认进入步骤2的目录 fid，用于判断重新选目录是否换成了新对象 */
+        val confirmedDirFid: String? = null,
     ) {
         val currentDir: DirCrumb? get() = path.lastOrNull()
 
@@ -225,35 +240,36 @@ class RenameToolViewModel(
 
     // ---------------- 目录浏览 ----------------
 
-    /** 打开「选择目录」二级页；第一次进来还没有目录时顺手把根目录拉出来 */
+    /** 打开「选择目录」二级页：强制从当前网盘根目录开始，不带入上次浏览路径 */
     fun openPicker() {
-        _state.update { it.copy(picking = true, error = null) }
         val cur = _state.value
-        if (cur.path.isEmpty()) {
-            cur.drive?.let { loadRoot(it) }
-        } else {
-            // 回来时刷新一下当前目录，避免显示的是上次的旧列表
-            backTo(cur.path.size - 1)
-        }
+        _state.update { it.copy(picking = true, error = null, query = "") }
+        cur.drive?.let { loadRoot(it) }
     }
 
     /** 退出二级页，保留已选路径（点「取消」不该把上次选的目录清掉） */
     fun cancelPick() = _state.update { it.copy(picking = false, query = "") }
 
-    /** 确认用当前目录：关掉二级页，并把剧名默认填成该目录名（用户改过就不覆盖） */
+    /** 确认用当前目录：换了新目录就重新按当前目录名初始化标题并清掉旧 TMDB 匹配 */
     fun confirmPick() {
         val cur = _state.value
         if (!cur.hasTarget) {
             _state.update { it.copy(error = "请再进一层，选一个具体的剧集文件夹") }
             return
         }
+        val dir = cur.currentDir!!
+        val dirChanged = dir.fid != cur.confirmedDirFid
         _state.update {
             it.copy(
                 picking = false,
                 query = "",
-                showName = it.showName.ifBlank { cur.currentDir?.name.orEmpty() },
+                showName = if (dirChanged) cleanDefaultTitle(dir.name)
+                else it.showName.ifBlank { cleanDefaultTitle(dir.name) },
+                confirmedDirFid = dir.fid,
+                tmdbResults = if (dirChanged) null else it.tmdbResults,
             )
         }
+        if (dirChanged) clearTmdb()
     }
 
     fun selectDrive(type: DriveType) {
@@ -269,6 +285,7 @@ class RenameToolViewModel(
                 result = null,
                 undo = emptyList(),
                 error = null,
+                confirmedDirFid = null,
             )
         }
         loadRoot(type)
@@ -405,8 +422,9 @@ class RenameToolViewModel(
 
     /** 搜索框点了就开弹窗；带着当前剧名直接搜一次，省得再手打 */
     fun openTmdb() {
+        val title = cleanDefaultTitle(_state.value.showName)
         _state.update { it.copy(showTmdb = true, tmdbError = null) }
-        searchTmdb(_state.value.showName)
+        searchTmdb(title)
     }
 
     fun closeTmdb() = _state.update { it.copy(showTmdb = false, tmdbSearching = false) }

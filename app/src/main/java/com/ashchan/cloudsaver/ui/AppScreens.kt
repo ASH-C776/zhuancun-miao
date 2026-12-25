@@ -172,6 +172,7 @@ fun AppRoot(
     val updateAvailable by updateManager.available.collectAsState()
     val updateProgress by updateManager.progress.collectAsState()
     val updateFailed by updateManager.failed.collectAsState()
+    val allowPromptAnyScreen by updateManager.manualPrompt.collectAsState()
     // 底栏四栏 → 四个页面。切换时清掉「添加」页的编辑态，避免从别的栏目回来还停在编辑。
     fun goTab(tab: MainTab) {
         when (tab) {
@@ -265,9 +266,9 @@ fun AppRoot(
         Screen.ABOUT -> AboutScreen(viewModel, updateManager)
         Screen.DONATE -> DonateScreen(viewModel)
     }
-    // 自更新弹窗：只在任务主页面上出现（用户正在看图/设置时不打断）
+    // 自更新弹窗：自动检测只在任务主页面出现；手动点「检查更新」则在当前页直接弹
     val info = updateAvailable
-    if (updatePrompt && info != null && screen == Screen.TASKS) {
+    if (updatePrompt && info != null && (screen == Screen.TASKS || allowPromptAnyScreen)) {
         com.ashchan.cloudsaver.update.UpdateDialog(
             info = info,
             currentVersionName = updateManager.currentVersionName(),
@@ -977,8 +978,9 @@ internal fun QuarkCookieDialog(
 /** 关于页：软件信息 + 简介 + 使用说明 */
 @Composable
 fun AboutScreen(viewModel: AppViewModel, updateManager: com.ashchan.cloudsaver.update.UpdateManager) {
-    val context = LocalContext.current
     val updateAvailable by updateManager.available.collectAsState()
+    val checking by updateManager.checking.collectAsState()
+    val checkMessage by updateManager.message.collectAsState()
     BackHandler { viewModel.go(Screen.TASKS) }
 
     Scaffold(topBar = { AppTopBar("关于", onBack = { viewModel.go(Screen.TASKS) }) }) { padding ->
@@ -1012,16 +1014,11 @@ fun AboutScreen(viewModel: AppViewModel, updateManager: com.ashchan.cloudsaver.u
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
-                            .tappable {
-                                try {
-                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(REPO_URL)))
-                                } catch (_: Exception) {
-                                }
-                            }
+                            .tappable { updateManager.checkNow() }
                             .padding(horizontal = 12.dp, vertical = 4.dp),
                     ) {
                         Text(
-                            "检查更新",
+                            if (checking) "正在检查…" else "检查更新",
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface,
@@ -1038,9 +1035,16 @@ fun AboutScreen(viewModel: AppViewModel, updateManager: com.ashchan.cloudsaver.u
                     if (updateAvailable != null) {
                         Spacer(Modifier.height(8.dp))
                         Text(
-                            "新版本 v${updateAvailable?.versionName} 已发布，点击前往下载",
+                            "新版本 v${updateAvailable?.versionName} 已发布，点击立即更新",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    } else if (checkMessage != null) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            checkMessage!!,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }

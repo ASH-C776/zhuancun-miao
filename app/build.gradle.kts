@@ -14,7 +14,7 @@ android {
      * 瀹㈡埛绔洿鏂版娴嬭В鏋?Release tag 鐢ㄧ殑鏄?*鍚屼竴鍏紡**锛圲pdateRules.parseVersionCode锛夛紝
      * 涓よ竟蹇呴』涓€瀛椾笉宸紝鍚﹀垯浼氬嚭鐜般€屾彁绀洪檷绾с€嶆垨銆屾案杩滄彁绀烘湁鏂扮増銆嶃€?
      */
-    val appVersionName = "0.18.0"
+    val appVersionName = "0.18.2"
     val appVersionCode = appVersionName
         .split(".")
         .map { it.toInt() }

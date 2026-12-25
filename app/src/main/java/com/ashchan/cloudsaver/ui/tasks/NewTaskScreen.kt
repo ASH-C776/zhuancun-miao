@@ -43,6 +43,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
@@ -1032,15 +1033,30 @@ fun NewTaskScreen(
             title = { Text("输入季数") },
             text = {
                 Column {
-                    // 弹窗一出来就抢焦点，数字键盘自动弹起，不用再点一下输入框
+                    // 弹窗一出来就抢焦点，数字键盘自动弹起，光标默认落在默认数字末尾
                     val seasonFocus = remember { FocusRequester() }
+                    var seasonField by remember { mutableStateOf(TextFieldValue(seasonInput)) }
+                    var seasonSelectionApplied by remember { mutableStateOf(false) }
+                    LaunchedEffect(seasonInput) {
+                        if (seasonField.text != seasonInput) {
+                            seasonField = seasonField.copy(text = seasonInput)
+                        }
+                    }
                     LaunchedEffect(Unit) {
                         delay(180)
                         seasonFocus.requestFocus()
+                        if (!seasonSelectionApplied) {
+                            seasonSelectionApplied = true
+                            seasonField = seasonField.copy(selection = TextRange(seasonField.text.length))
+                        }
                     }
                     OutlinedTextField(
-                        value = seasonInput,
-                        onValueChange = { seasonInput = it.filter { c -> c.isDigit() } },
+                        value = seasonField,
+                        onValueChange = { next ->
+                            val digits = next.text.filter { c -> c.isDigit() }
+                            seasonField = next.copy(text = digits)
+                            seasonInput = digits
+                        },
                         placeholder = { Text("季号，如 1") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(
@@ -1053,7 +1069,13 @@ fun NewTaskScreen(
                         }),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .focusRequester(seasonFocus),
+                            .focusRequester(seasonFocus)
+                            .onFocusChanged {
+                                if (it.isFocused && !seasonSelectionApplied) {
+                                    seasonSelectionApplied = true
+                                    seasonField = seasonField.copy(selection = TextRange(seasonField.text.length))
+                                }
+                            },
                     )
                     // 0 是真季（TMDB Season 0 = 特别篇），跟「平铺」不是一回事，这里必须写清
                     Text(
@@ -1316,6 +1338,22 @@ private fun CompactStringField(
                     }
                     inner()
                 }
+                if (value.isNotEmpty()) {
+                    Spacer(Modifier.width(6.dp))
+                    Box(
+                        modifier = Modifier
+                            .size(24.dp)
+                            .clickable { onValueChange("") },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            Icons.Default.Close,
+                            contentDescription = "清空",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
             }
         },
     )
@@ -1387,6 +1425,22 @@ private fun CompactValueField(
                         )
                     }
                     inner()
+                }
+                if (value.text.isNotEmpty()) {
+                    Spacer(Modifier.width(6.dp))
+                    Box(
+                        modifier = Modifier
+                            .size(24.dp)
+                            .clickable { onValueChange(TextFieldValue("")) },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            Icons.Default.Close,
+                            contentDescription = "清空",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
                 }
             }
         },
